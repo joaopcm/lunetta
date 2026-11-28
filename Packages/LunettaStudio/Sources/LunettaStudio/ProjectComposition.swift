@@ -2,6 +2,8 @@ import AVFoundation
 import LunettaCore
 
 public struct ProjectComposition {
+    private static let nanoseconds: CMTimeScale = 1_000_000_000
+
     public let asset: AVComposition
     public let videoComposition: AVVideoComposition
     public let audioMix: AVAudioMix?
@@ -48,8 +50,8 @@ public struct ProjectComposition {
             let part = project.parts[segment.part]
             let screen = screens[segment.part]
             let kept = CMTimeRange(
-                start: CMTime(seconds: segment.partStart, preferredTimescale: screen.timeScale),
-                end: CMTime(seconds: segment.partStart + segment.duration, preferredTimescale: screen.timeScale)
+                start: CMTime(seconds: segment.partStart, preferredTimescale: nanoseconds),
+                end: CMTime(seconds: segment.partStart + segment.duration, preferredTimescale: nanoseconds)
             ).intersection(CMTimeRange(start: .zero, duration: screen.videoRange.duration))
             guard !kept.isEmpty else { continue }
             let range = CMTimeRange(start: screen.videoRange.start + kept.start, duration: kept.duration)
@@ -95,6 +97,9 @@ public struct ProjectComposition {
         let source = PixelSize(width: Int(firstScreen.size.width), height: Int(firstScreen.size.height))
         let fullSize = RenderSize.output(for: source, capsToUHD: project.output.capsToUHD)
         let output = previewSize.map { RenderSize.fitting(fullSize, inside: $0) } ?? fullSize
+        if let previewSize, output.width == 0 || output.height == 0 {
+            throw RenderError.previewTooSmall(preview: previewSize, output: fullSize)
+        }
         let renderer = StudioFrameRenderer(project: project, logs: logs, cursors: cursors, sourceSize: source, outputSize: output)
         let videoComposition = AVMutableVideoComposition()
         videoComposition.customVideoCompositorClass = StudioCompositor.self

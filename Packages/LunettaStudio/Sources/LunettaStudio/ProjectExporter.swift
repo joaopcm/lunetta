@@ -7,6 +7,7 @@ public enum RenderError: LocalizedError, Equatable {
     case readerFailed(String)
     case writerFailed(String)
     case overMemoryBudget(limitMB: Int, usedMB: Int, output: PixelSize)
+    case previewTooSmall(preview: PixelSize, output: PixelSize)
 
     public var errorDescription: String? {
         switch self {
@@ -20,6 +21,9 @@ public enum RenderError: LocalizedError, Equatable {
             "Rendering this \(output.width)x\(output.height) video used \(usedMB) MB, over the render memory budget of \(limitMB) MB. "
                 + "The limit is a tripwire set above the peak measured in docs/perf/2026-11-28-render.md, so no render should reach it. "
                 + "Please report this along with the video's size."
+        case let .previewTooSmall(preview, output):
+            "Can't preview the \(output.width)x\(output.height) video at \(preview.width)x\(preview.height): "
+                + "fitted inside it, a side rounds down to 0 pixels."
         }
     }
 }

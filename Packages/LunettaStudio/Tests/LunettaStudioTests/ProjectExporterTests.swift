@@ -243,8 +243,8 @@ private struct ExportedFrame {
     }
 }
 
-// Every test here encodes movies. Run in parallel, 18 of them stalled AVAssetWriter.startWriting for 120 s, then
-// crashed on a nil pixel buffer pool (measured 2026-11-28); one at a time, all 18 finish in 4.4 s.
+// Most tests here write movies with AVAssetWriter. Run in parallel, 18 tests stalled startWriting for 120 s, then
+// crashed on a nil pixel buffer pool (measured 2026-11-28); one at a time, all of them finish in about 5 s.
 @Suite(.serialized) struct ProjectExporterTests {
     @Test func overTheBudgetNamesTheBudgetTheLimitAndTheAsk() throws {
         let uhd = PixelSize(width: 3840, height: 2160)
@@ -425,7 +425,6 @@ private struct ExportedFrame {
         #expect(error?.errorDescription?.contains("#+F0000") == true)
     }
 
-
     @Test func anExportedTrimLastsAsLongAsTheTrim() async throws {
         var fixture = try await Fixture.make()
         defer { fixture.remove() }
@@ -500,5 +499,50 @@ private struct ExportedFrame {
         #expect(ring.r > ring.g + 15, "the click 2.0 s into the recording at (360, 300) global rings 1.0 s into the trim at (260, 200): \(ring)")
         let secondGray = try await ExportedFrame(secondScreen, at: 1).at(250, 200)
         #expect(frame.at(250, 200).matches(secondGray), "the ring draws over part 2's screen: \(frame.at(250, 200)) vs \(secondGray)")
+    }
+
+    @Test func aTrimEdgeBetweenFramesKeepsInstructionsOnTheTimeline() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.trim = 1.017...2.5
+
+        let composition = try await ProjectComposition.make(project: fixture.project, folder: fixture.folder)
+
+        let ranges = composition.videoComposition.instructions.map(\.timeRange)
+        let segments = composition.timeline.segments
+        #expect(ranges.count == segments.count)
+        var start = 0.0
+        for (range, segment) in zip(ranges, segments) {
+            #expect(abs(range.start.seconds - start) < 1e-6, "\(range.start.seconds) vs \(start)")
+            #expect(abs(range.duration.seconds - segment.duration) < 1e-6, "\(range.duration.seconds) vs \(segment.duration)")
+            start += segment.duration
+        }
+    }
+
+    @Test(arguments: [PixelSize(width: 1, height: 800), PixelSize(width: 2, height: 1000)])
+    func aPreviewTooSmallToHoldAPixelFailsNamingIt(preview: PixelSize) async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+
+        let error = await #expect(throws: RenderError.self) {
+            try await ProjectComposition.make(project: fixture.project, folder: fixture.folder, previewSize: preview)
+        }
+
+        #expect(error == .previewTooSmall(preview: preview, output: screenSize))
+        let message = try #require(error?.errorDescription)
+        #expect(message.contains("\(preview.width)x\(preview.height)") && message.contains("320x240"), "\(message)")
+    }
+
+    @Test func anUntrimmedCompositionCoversTheWholeRecording() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.trim = 1...3
+
+        let composition = try await ProjectComposition.makeUntrimmed(project: fixture.project, folder: fixture.folder, previewSize: nil)
+
+        #expect(abs(composition.timeline.duration - 4) < 1e-6, "\(composition.timeline.duration)")
+        #expect(abs(composition.timeline.untrimmedDuration - 4) < 1e-6, "\(composition.timeline.untrimmedDuration)")
+        #expect(abs(composition.asset.duration.seconds - 4) < 1e-6, "\(composition.asset.duration.seconds)")
+        #expect(composition.outputSize == screenSize)
     }
 }
