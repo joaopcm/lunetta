@@ -51,6 +51,21 @@ private let external = DisplayInfo(id: 2, frame: CGRect(x: -1920, y: -200, width
     #expect(buffer.droppedFrames == 2)
 }
 
+@Test func droppedFramesAreReportedOncePerCaptureWithTheirCount() {
+    let reports = Mutex<[String]>([])
+    let (buffer, frames) = FrameBuffer.make(limit: 3) { message in reports.withLock { $0.append(message) } }
+    for value in UInt8(1)...5 {
+        buffer.push(Frame(width: 1, height: 1, bytesPerRow: 4, pixels: [value, value, value, 255]))
+    }
+    #expect(reports.withLock { $0 }.isEmpty)
+    buffer.finish()
+    buffer.finish(throwing: CaptureError.permissionDenied)
+    #expect(reports.withLock { $0 } == [
+        "Scrolling capture dropped 2 frames: the consumer fell more than scrollingBufferedFrames=3 frames behind.",
+    ])
+    withExtendedLifetime(frames) {}
+}
+
 @Test func droppingTheFramesStreamRunsTheTerminationAction() {
     let terminated = Mutex(false)
     let buffer: FrameBuffer

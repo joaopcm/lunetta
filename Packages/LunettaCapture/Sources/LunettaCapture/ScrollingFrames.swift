@@ -124,31 +124,36 @@ final class FrameBuffer: Sendable {
     private let continuation: AsyncThrowingStream<Frame, any Error>.Continuation
     private let limit: Int
     private let dropped = Atomic<Int>(0)
+    private let reported = Atomic<Bool>(false)
+    private let report: @Sendable (String) -> Void
     private static let log = Logger(subsystem: "com.joaopcm.lunetta", category: "scrolling-capture")
 
-    private init(limit: Int, continuation: AsyncThrowingStream<Frame, any Error>.Continuation) {
+    private init(limit: Int, continuation: AsyncThrowingStream<Frame, any Error>.Continuation, report: @escaping @Sendable (String) -> Void) {
         self.limit = limit
         self.continuation = continuation
+        self.report = report
     }
 
     /// The stream is returned rather than kept, so dropping it deinits it and runs `onTermination`.
-    static func make(limit: Int) -> (FrameBuffer, AsyncThrowingStream<Frame, any Error>) {
+    static func make(
+        limit: Int, report: @escaping @Sendable (String) -> Void = { log.error("\($0, privacy: .public)") }
+    ) -> (FrameBuffer, AsyncThrowingStream<Frame, any Error>) {
         let (frames, continuation) = AsyncThrowingStream.makeStream(of: Frame.self, bufferingPolicy: .bufferingNewest(limit))
-        return (FrameBuffer(limit: limit, continuation: continuation), frames)
+        return (FrameBuffer(limit: limit, continuation: continuation, report: report), frames)
     }
 
     var droppedFrames: Int { dropped.load(ordering: .relaxed) }
 
     func push(_ frame: Frame) {
         guard case .dropped = continuation.yield(frame) else { return }
-        let count = dropped.add(1, ordering: .relaxed).newValue
-        Self.log.error(
-            "Scrolling capture dropped its oldest frame: the consumer is more than scrollingBufferedFrames=\(self.limit) frames behind (\(count) dropped so far)."
-        )
+        dropped.add(1, ordering: .relaxed)
     }
 
     func finish(throwing error: (any Error)? = nil) {
         continuation.finish(throwing: error)
+        let drops = droppedFrames
+        guard drops > 0, !reported.exchange(true, ordering: .relaxed) else { return }
+        report("Scrolling capture dropped \(drops) frames: the consumer fell more than scrollingBufferedFrames=\(limit) frames behind.")
     }
 
     func onTermination(_ action: @escaping @Sendable () -> Void) {
