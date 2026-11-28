@@ -19,7 +19,7 @@ private let bt709: [String: String] = [
     AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
 ]
 
-private struct Fixture {
+struct Fixture {
     let root: URL
     var project: RecordingProject
 
@@ -77,7 +77,7 @@ private struct Fixture {
     }
 
     /// The screen's gray as the raw part decodes, which the export should pass through untouched.
-    func screenPixel() async throws -> RGB {
+    fileprivate func screenPixel() async throws -> RGB {
         try await ExportedFrame(folder.appending(path: "part-1.screen.mp4"), at: 1).at(60, 60)
     }
 

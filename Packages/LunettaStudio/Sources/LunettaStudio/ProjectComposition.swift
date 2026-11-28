@@ -2,7 +2,7 @@ import AVFoundation
 import LunettaCore
 
 public struct ProjectComposition {
-    private static let nanoseconds: CMTimeScale = 1_000_000_000
+    static let nanoseconds: CMTimeScale = 1_000_000_000
 
     public let asset: AVComposition
     public let videoComposition: AVVideoComposition
@@ -26,6 +26,18 @@ public struct ProjectComposition {
         var whole = project
         whole.trim = nil
         return try await make(project: whole, folder: folder, previewSize: previewSize)
+    }
+
+    public static func outputSize(project: RecordingProject, folder: URL) async throws(RenderError) -> PixelSize {
+        guard let first = project.parts.first else { throw .readerFailed("the project has no recorded parts") }
+        do {
+            let screen = try await Media.load(first.screen, in: folder)
+            return RenderSize.output(for: screen.pixelSize, capsToUHD: project.output.capsToUHD)
+        } catch let error as RenderError {
+            throw error
+        } catch {
+            throw .readerFailed(error.localizedDescription)
+        }
     }
 
     private static func build(project: RecordingProject, folder: URL, previewSize: PixelSize?) async throws -> ProjectComposition {
@@ -94,7 +106,7 @@ public struct ProjectComposition {
             throw RenderError.missingMedia(file: "cursors/\(name)")
         }
 
-        let source = PixelSize(width: Int(firstScreen.size.width), height: Int(firstScreen.size.height))
+        let source = firstScreen.pixelSize
         let fullSize = RenderSize.output(for: source, capsToUHD: project.output.capsToUHD)
         let output = previewSize.map { RenderSize.fitting(fullSize, inside: $0) } ?? fullSize
         if let previewSize, output.width == 0 || output.height == 0 {
@@ -147,6 +159,8 @@ private struct Media {
     let size: CGSize
     let timeScale: CMTimeScale
     let audio: [(track: AVAssetTrack, range: CMTimeRange)]
+
+    var pixelSize: PixelSize { PixelSize(width: Int(size.width), height: Int(size.height)) }
 
     static func load(_ file: String, in folder: URL) async throws -> Media {
         let url = folder.appending(path: file)
