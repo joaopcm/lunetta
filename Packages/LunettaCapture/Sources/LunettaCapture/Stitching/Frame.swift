@@ -96,6 +96,12 @@ public struct Frame: Sendable {
         }
     }
 
+    func hasSamePixels(as other: Frame) -> Bool {
+        pixels.count == other.pixels.count && pixels.withUnsafeBytes { a in
+            other.pixels.withUnsafeBytes { b in memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0 }
+        }
+    }
+
     func isUniformRow(_ y: Int, columns: Range<Int>) -> Bool {
         guard let first = columns.first else { return true }
         let reference = y * bytesPerRow + first * 4

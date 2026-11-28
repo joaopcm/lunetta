@@ -631,3 +631,12 @@ private func blankingBottom(_ frame: Frame, rows count: Int) -> Frame {
     #expect(updates.map(\.state) == Array(repeating: .tracking, count: 6))
     #expect(try bytes(stitcher.image()) == rows(tiled, 0..<500))
 }
+
+@Test func identicalFrameAfterScrollingSkipsMatching() {
+    let frames = viewports(of: page(width: 64, height: 400), tops: [0, 40, 40], height: 100)
+    let stitcher = Stitcher(first: frames[0], tuning: tuning)
+    _ = stitcher.append(frames[1])
+    let comparisons = stitcher.rowComparisons
+    #expect(stitcher.append(frames[2]) == StitchUpdate(state: .tracking, height: 140, appendedRows: 0))
+    #expect(stitcher.rowComparisons == comparisons)
+}

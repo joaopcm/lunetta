@@ -141,13 +141,15 @@ public final class Stitcher {
         }
         if reachedHeightLimit { return update(.heightLimitReached(limit: tuning.maxOutputHeight)) }
 
+        if frame.hasSamePixels(as: reference.frame) { return update(.tracking) }
+
         let rows: MovingRows
         let match: Match?
         if bandsLearned {
             rows = MovingRows(frame, bands: bands, stride: tuning.sampleStride)
             match = bestShift(of: rows, against: reference.rows, index: reference.index)
         } else {
-            if frame.pixels == reference.frame.pixels || isSameView(frame) { return update(.tracking) }
+            if isSameView(frame) { return update(.tracking) }
             let candidate = learnBands(reference.frame, frame)
             let candidateReference = MovingRows(reference.frame, bands: candidate, stride: tuning.sampleStride)
             let candidateIndex = candidateReference.index()
