@@ -24,6 +24,7 @@ final class RenderJob {
     let project: RecordingProject
     private(set) var phase: RenderPhase = .queued
     fileprivate(set) var compressionFailure: String?
+    fileprivate(set) var linkFailure: String?
     @ObservationIgnored private weak var queue: RenderQueue?
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -143,16 +144,26 @@ final class RenderQueue {
             return
         }
 
-        guard settings.compressAfterCapture else {
-            job.move(to: .done(nil))
-            return
+        var compressed: CompressionResult?
+        if settings.compressAfterCapture {
+            job.move(to: .compressing)
+            do {
+                compressed = try await compress(file)
+            } catch {
+                job.compressionFailure = error.localizedDescription
+            }
         }
-        job.move(to: .compressing)
+        link(job, to: file)
+        job.move(to: .done(compressed))
+    }
+
+    /// Publishing the render and compressing it each replace the file, which drops its attributes, so the link goes on
+    /// the final file.
+    private func link(_ job: RenderJob, to file: URL) {
         do {
-            job.move(to: .done(try await compress(file)))
+            try ProjectLink.write(job.project.id, to: file)
         } catch {
-            job.compressionFailure = error.localizedDescription
-            job.move(to: .done(nil))
+            job.linkFailure = error.localizedDescription
         }
     }
 

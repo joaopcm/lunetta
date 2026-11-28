@@ -230,6 +230,9 @@ final class ThumbnailPresenter {
             } else if item.sawCompression {
                 item.view.showCompressed(result)
             }
+            if let failure = job.linkFailure {
+                showError("Lunetta couldn't link the recording to its project", message: failure)
+            }
             return releaseWaitingActions(of: item, isCapture: true)
         case let .failed(reason):
             item.status = .failed("Couldn't render")

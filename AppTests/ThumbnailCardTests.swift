@@ -117,6 +117,7 @@ private final class FailureBox: Sendable {
         set { compressionError.value.withLock { $0 = newValue } }
     }
     var renders = 0
+    var writesVideo = true
     var problems: [String] = []
     private let renderGate = AsyncStream<Void>.makeStream()
     private let compressionGate = AsyncStream<Void>.makeStream()
@@ -136,6 +137,10 @@ private final class FailureBox: Sendable {
                 if let failure {
                     self.failure = nil
                     throw failure
+                }
+                if writesVideo {
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try Data("rendered".utf8).write(to: file, options: .atomic)
                 }
             },
             compress: { _ in
@@ -359,6 +364,23 @@ private final class FailureBox: Sendable {
     #expect(presenter.statusTexts == [nil])
     presenter.perform(.retryRender, onCardAt: 0)
     #expect(fixture.renders == 1)
+}
+
+@MainActor @Test func aLinkFailureAfterTheRenderShowsIt() async throws {
+    let fixture = RenderingCardFixture()
+    defer { fixture.remove() }
+    fixture.writesVideo = false
+    let presenter = fixture.presenter()
+    let job = try fixture.record()
+    presenter.show(fixture.file, precomputedThumbnail: try fixture.firstFrame(), render: job)
+
+    fixture.finishRender()
+    await job.finished()
+    try await Task.sleep(for: .milliseconds(400))
+
+    #expect(job.phase == .done(nil))
+    #expect(fixture.problems == ["Lunetta couldn't link the recording to its project: \(POSIXError(.ENOENT).localizedDescription)"])
+    #expect(presenter.statusTexts == [nil])
 }
 
 @MainActor @Test func tallCardShowsHeightBadge() throws {

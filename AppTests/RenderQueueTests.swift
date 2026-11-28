@@ -129,6 +129,62 @@ private struct Broke: LocalizedError {
     #expect(projects.store.pendingRenders().isEmpty)
 }
 
+@MainActor @Test func aRenderedFileCarriesItsProjectsID() async throws {
+    let projects = Projects()
+    defer { projects.remove() }
+    let project = try projects.make(name: "Recording")
+    let file = project.output.file
+    let queue = RenderQueue(store: projects.store, settings: projects.settings, render: { _, _ in
+        try publish(Data("rendered".utf8), to: file)
+    })
+
+    let job = queue.enqueue(project)
+    await job.finished()
+
+    #expect(job.phase == .done(nil))
+    #expect(job.linkFailure == nil)
+    #expect(ProjectLink.read(file) == project.id)
+}
+
+@MainActor @Test func aCompressedRenderStillCarriesItsProjectsID() async throws {
+    let projects = Projects()
+    defer { projects.remove() }
+    projects.settings.compressAfterCapture = true
+    let project = try projects.make(name: "Recording")
+    let file = project.output.file
+    let compressed = CompressionResult(originalBytes: 8, compressedBytes: 4)
+    let queue = RenderQueue(
+        store: projects.store,
+        settings: projects.settings,
+        render: { _, _ in try publish(Data("rendered".utf8), to: file) },
+        compress: { file in
+            try publish(Data("tiny".utf8), to: file)
+            return compressed
+        }
+    )
+
+    let job = queue.enqueue(project)
+    await job.finished()
+
+    #expect(job.phase == .done(compressed))
+    #expect(try Data(contentsOf: file) == Data("tiny".utf8))
+    #expect(ProjectLink.read(file) == project.id)
+}
+
+@MainActor @Test func aLinkThatCantBeWrittenStillFinishesTheRenderAndSaysWhy() async throws {
+    let projects = Projects()
+    defer { projects.remove() }
+    let project = try projects.make(name: "Recording")
+    let queue = RenderQueue(store: projects.store, settings: projects.settings, render: { _, _ in })
+
+    let job = queue.enqueue(project)
+    await job.finished()
+
+    #expect(job.phase == .done(nil))
+    #expect(job.linkFailure == POSIXError(.ENOENT).localizedDescription)
+    #expect(try projects.store.load(project.id).renderedAt != nil)
+}
+
 @MainActor @Test func aFailureSaysWhyAndRetryRunsAgain() async throws {
     let projects = Projects()
     defer { projects.remove() }
@@ -308,8 +364,14 @@ private struct Broke: LocalizedError {
     }
 }
 
+/// Replaces the file the way the render service and the compressor publish theirs, which drops its extended attributes.
+private func publish(_ data: Data, to file: URL) throws {
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: file, options: .atomic)
+}
+
 /// Gray at 30 fps, like a raw screen part without audio.
-private func writeScreen(to url: URL, seconds: Int) async throws {
+func writeScreen(to url: URL, seconds: Int) async throws {
     let fps: Int32 = 30
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
