@@ -12,11 +12,16 @@ public enum RenderSize {
     public static let uhd = PixelSize(width: 3840, height: 2160)
 
     public static func output(for source: PixelSize, capsToUHD: Bool) -> PixelSize {
-        guard capsToUHD, source.width > uhd.width || source.height > uhd.height else { return source }
-        if source.width * uhd.height >= source.height * uhd.width {
-            return PixelSize(width: uhd.width, height: roundedDownToEven(source.height * uhd.width / source.width))
+        capsToUHD ? fitting(source, inside: uhd) : source
+    }
+
+    public static func fitting(_ size: PixelSize, inside bounds: PixelSize) -> PixelSize {
+        let bounds = PixelSize(width: roundedDownToEven(bounds.width), height: roundedDownToEven(bounds.height))
+        guard size.width > bounds.width || size.height > bounds.height else { return size }
+        if size.width * bounds.height >= size.height * bounds.width {
+            return PixelSize(width: bounds.width, height: roundedDownToEven(size.height * bounds.width / size.width))
         }
-        return PixelSize(width: roundedDownToEven(source.width * uhd.height / source.height), height: uhd.height)
+        return PixelSize(width: roundedDownToEven(size.width * bounds.height / size.height), height: bounds.height)
     }
 
     private static func roundedDownToEven(_ value: Int) -> Int {

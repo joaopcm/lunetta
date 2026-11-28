@@ -6,12 +6,13 @@ public struct ProjectComposition {
     public let videoComposition: AVVideoComposition
     public let audioMix: AVAudioMix?
     public let outputSize: PixelSize
+    public let timeline: ProjectTimeline
 
     /// Checks every file and value the renderer would otherwise quietly draw without, so a broken project fails here,
     /// naming what's wrong, instead of rendering without its cursor or camera.
-    public static func make(project: RecordingProject, folder: URL) async throws(RenderError) -> ProjectComposition {
+    public static func make(project: RecordingProject, folder: URL, previewSize: PixelSize? = nil) async throws(RenderError) -> ProjectComposition {
         do {
-            return try await build(project: project, folder: folder)
+            return try await build(project: project, folder: folder, previewSize: previewSize)
         } catch let error as RenderError {
             throw error
         } catch {
@@ -19,39 +20,54 @@ public struct ProjectComposition {
         }
     }
 
-    private static func build(project: RecordingProject, folder: URL) async throws -> ProjectComposition {
+    public static func makeUntrimmed(project: RecordingProject, folder: URL, previewSize: PixelSize?) async throws(RenderError) -> ProjectComposition {
+        var whole = project
+        whole.trim = nil
+        return try await make(project: whole, folder: folder, previewSize: previewSize)
+    }
+
+    private static func build(project: RecordingProject, folder: URL, previewSize: PixelSize?) async throws -> ProjectComposition {
         guard SRGBColor(hex: project.overlays.clickColorHex) != nil else {
             throw RenderError.readerFailed("the project's click color \"\(project.overlays.clickColorHex)\" isn't a #RRGGBB color")
         }
+        var screens: [Media] = []
+        for part in project.parts {
+            screens.append(try await Media.load(part.screen, in: folder))
+        }
+        guard let firstScreen = screens.first else { throw RenderError.readerFailed("the project has no recorded parts") }
+        let timeline = ProjectTimeline(project: project, partDurations: screens.map(\.videoRange.duration.seconds))
+
         let composition = AVMutableComposition()
         let screenTrack = try addTrack(.video, to: composition)
         var cameraTrack: AVMutableCompositionTrack?
         var audioTracks: [Int: AVMutableCompositionTrack] = [:]
-        var sourceSize: PixelSize?
-        var logs: [CaptureEventLog] = []
-        var partRanges: [(range: CMTimeRange, hasCamera: Bool)] = []
-        var partStart = CMTime.zero
+        var segmentRanges: [(range: CMTimeRange, hasCamera: Bool)] = []
+        var segmentStart = CMTime.zero
 
-        for part in project.parts {
-            let screen = try await Media.load(part.screen, in: folder)
-            let range = screen.videoRange
-            try screen.insert(range, of: screen.video, into: screenTrack, at: partStart)
-            sourceSize = sourceSize ?? PixelSize(width: Int(screen.size.width), height: Int(screen.size.height))
+        for segment in timeline.segments {
+            let part = project.parts[segment.part]
+            let screen = screens[segment.part]
+            let kept = CMTimeRange(
+                start: CMTime(seconds: segment.partStart, preferredTimescale: screen.timeScale),
+                end: CMTime(seconds: segment.partStart + segment.duration, preferredTimescale: screen.timeScale)
+            ).intersection(CMTimeRange(start: .zero, duration: screen.videoRange.duration))
+            guard !kept.isEmpty else { continue }
+            let range = CMTimeRange(start: screen.videoRange.start + kept.start, duration: kept.duration)
+            try screen.insert(range, of: screen.video, into: screenTrack, at: segmentStart)
 
             for (index, audio) in screen.audio.enumerated() {
                 let heard = audio.range.intersection(range)
                 guard !heard.isEmpty else { continue }
                 let track = try audioTracks[index] ?? addTrack(.audio, to: composition)
                 audioTracks[index] = track
-                try screen.insert(heard, of: audio.track, into: track, at: partStart + (heard.start - range.start))
+                try screen.insert(heard, of: audio.track, into: track, at: segmentStart + (heard.start - range.start))
             }
 
             var hasCamera = false
             if project.overlays.camera, let file = part.camera, let cameraStart = part.cameraStartHostTime {
                 let camera = try await Media.load(file, in: folder)
                 let offset = CMTime(seconds: cameraStart - part.screenStartHostTime, preferredTimescale: camera.timeScale)
-                let shown = CMTimeRange(start: offset, duration: camera.videoRange.duration)
-                    .intersection(CMTimeRange(start: .zero, duration: range.duration))
+                let shown = CMTimeRange(start: offset, duration: camera.videoRange.duration).intersection(kept)
                 if !shown.isEmpty {
                     let track = try cameraTrack ?? addTrack(.video, to: composition)
                     cameraTrack = track
@@ -59,27 +75,27 @@ public struct ProjectComposition {
                         CMTimeRange(start: camera.videoRange.start + shown.start - offset, duration: shown.duration),
                         of: camera.video,
                         into: track,
-                        at: partStart + shown.start
+                        at: segmentStart + (shown.start - kept.start)
                     )
                     hasCamera = true
                 }
             }
 
-            logs.append(try events(part.events, in: folder))
-            partRanges.append((CMTimeRange(start: partStart, duration: range.duration), hasCamera))
-            partStart = partStart + range.duration
+            segmentRanges.append((CMTimeRange(start: segmentStart, duration: kept.duration), hasCamera))
+            segmentStart = segmentStart + kept.duration
         }
 
+        let logs = try project.parts.map { try events($0.events, in: folder) }
         let cursors = CursorImageLibrary(folder: folder.appending(path: "cursors"))
         let cursorNames = logs.reduce(into: Set<String>()) { $0.formUnion($1.cursorImageNames) }
         for name in cursorNames.sorted() where cursors.image(named: name) == nil {
             throw RenderError.missingMedia(file: "cursors/\(name)")
         }
 
-        guard let source = sourceSize else { throw RenderError.readerFailed("the project has no recorded parts") }
-        let output = RenderSize.output(for: source, capsToUHD: project.output.capsToUHD)
+        let source = PixelSize(width: Int(firstScreen.size.width), height: Int(firstScreen.size.height))
+        let fullSize = RenderSize.output(for: source, capsToUHD: project.output.capsToUHD)
+        let output = previewSize.map { RenderSize.fitting(fullSize, inside: $0) } ?? fullSize
         let renderer = StudioFrameRenderer(project: project, logs: logs, cursors: cursors, sourceSize: source, outputSize: output)
-        let timeline = ProjectTimeline(project: project, partDurations: partRanges.map(\.range.duration.seconds))
         let videoComposition = AVMutableVideoComposition()
         videoComposition.customVideoCompositorClass = StudioCompositor.self
         videoComposition.renderSize = CGSize(width: output.width, height: output.height)
@@ -87,16 +103,18 @@ public struct ProjectComposition {
         videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         videoComposition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        videoComposition.instructions = partRanges.map { part in
+        videoComposition.instructions = segmentRanges.map { segment in
             StudioInstruction(
-                timeRange: part.range,
+                timeRange: segment.range,
                 screenTrackID: screenTrack.trackID,
-                cameraTrackID: part.hasCamera ? cameraTrack?.trackID : nil,
+                cameraTrackID: segment.hasCamera ? cameraTrack?.trackID : nil,
                 renderer: renderer,
                 timeline: timeline
             )
         }
-        return ProjectComposition(asset: composition, videoComposition: videoComposition, audioMix: nil, outputSize: output)
+        return ProjectComposition(
+            asset: composition, videoComposition: videoComposition, audioMix: nil, outputSize: output, timeline: timeline
+        )
     }
 
     private static func addTrack(_ type: AVMediaType, to composition: AVMutableComposition) throws -> AVMutableCompositionTrack {

@@ -14,4 +14,14 @@ struct RenderSizeTests {
     func outputFitsTheCap(source: PixelSize, capsToUHD: Bool, expected: PixelSize) {
         #expect(RenderSize.output(for: source, capsToUHD: capsToUHD) == expected)
     }
+
+    @Test(arguments: [
+        (PixelSize(width: 3840, height: 2160), PixelSize(width: 1200, height: 800), PixelSize(width: 1200, height: 674)),
+        (PixelSize(width: 3840, height: 2160), PixelSize(width: 1201, height: 2000), PixelSize(width: 1200, height: 674)),
+        (PixelSize(width: 1080, height: 1920), PixelSize(width: 1200, height: 801), PixelSize(width: 450, height: 800)),
+        (PixelSize(width: 640, height: 360), PixelSize(width: 1200, height: 800), PixelSize(width: 640, height: 360)),
+    ])
+    func aPreviewFitsInsideItsBoundsWithEvenSides(output: PixelSize, bounds: PixelSize, expected: PixelSize) {
+        #expect(RenderSize.fitting(output, inside: bounds) == expected)
+    }
 }
