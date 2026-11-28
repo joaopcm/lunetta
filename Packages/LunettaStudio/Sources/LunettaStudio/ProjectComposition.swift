@@ -31,13 +31,16 @@ public struct ProjectComposition {
     public static func outputSize(project: RecordingProject, folder: URL) async throws(RenderError) -> PixelSize {
         guard let first = project.parts.first else { throw .readerFailed("the project has no recorded parts") }
         do {
-            let screen = try await Media.load(first.screen, in: folder)
-            return RenderSize.output(for: screen.pixelSize, capsToUHD: project.output.capsToUHD)
+            return outputSize(of: try await Media.load(first.screen, in: folder), for: project)
         } catch let error as RenderError {
             throw error
         } catch {
             throw .readerFailed(error.localizedDescription)
         }
+    }
+
+    private static func outputSize(of firstScreen: Media, for project: RecordingProject) -> PixelSize {
+        RenderSize.output(for: firstScreen.pixelSize, capsToUHD: project.output.capsToUHD)
     }
 
     private static func build(project: RecordingProject, folder: URL, previewSize: PixelSize?) async throws -> ProjectComposition {
@@ -107,7 +110,7 @@ public struct ProjectComposition {
         }
 
         let source = firstScreen.pixelSize
-        let fullSize = RenderSize.output(for: source, capsToUHD: project.output.capsToUHD)
+        let fullSize = outputSize(of: firstScreen, for: project)
         let output = previewSize.map { RenderSize.fitting(fullSize, inside: $0) } ?? fullSize
         if let previewSize, output.width == 0 || output.height == 0 {
             throw RenderError.previewTooSmall(preview: previewSize, output: fullSize)

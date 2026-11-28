@@ -29,12 +29,14 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private let playerView: AVPlayerView
     private let onSave: (RecordingProject) -> Void
     private let onClose: () -> Void
-    private var playhead: Double
+    private(set) var playhead: Double
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var isClosed = false
 
     var isPlaying: Bool { player.rate != 0 }
+    var playerTime: Double { player.currentTime().seconds }
+    var playbackEnd: Double? { player.currentItem?.forwardPlaybackEndTime.seconds }
 
     public static func open(
         project: RecordingProject,
@@ -183,6 +185,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private func togglePlayback() {
         if isPlaying {
             player.pause()
+            playhead = selection.clampPlayhead(playerTime)
         } else {
             if selection.range.upperBound - playhead < selection.minimumLength {
                 playhead = selection.range.lowerBound
@@ -255,7 +258,7 @@ final class EditorWindow: NSWindow {
             return super.sendEvent(event)
         }
         switch event.keyCode {
-        case Self.space: onPlayPause()
+        case Self.space: if !event.isARepeat { onPlayPause() }
         case Self.escape: onCancel()
         default: super.sendEvent(event)
         }

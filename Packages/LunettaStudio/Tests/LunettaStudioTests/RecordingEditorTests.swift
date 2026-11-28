@@ -22,11 +22,35 @@ private final class Calls {
         )
     }
 
-    private func key(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+    private func key(
+        _ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false, in window: NSWindow
+    ) throws -> NSEvent {
         try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: keyCode
         ))
+    }
+
+    private func mouse(_ type: NSEvent.EventType, atX x: CGFloat, on timeline: TimelineView) throws -> NSEvent {
+        let window = try #require(timeline.window)
+        return try #require(NSEvent.mouseEvent(
+            with: type, location: timeline.convert(CGPoint(x: x, y: timeline.bounds.midY), to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+    }
+
+    private func drag(_ timeline: TimelineView, fromX start: CGFloat, toX end: CGFloat) throws {
+        timeline.mouseDown(with: try mouse(.leftMouseDown, atX: start, on: timeline))
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, atX: end, on: timeline))
+        timeline.mouseUp(with: try mouse(.leftMouseUp, atX: end, on: timeline))
+    }
+
+    // Real playback of a sub-second stretch; 10 s is far past it, so only a stuck player reaches the deadline.
+    private func wait(until done: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !done(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     @Test func openingShowsTheWholeRecordingAndNoTrim() async throws {
@@ -177,6 +201,112 @@ private final class Calls {
 
         editor.timeline.onScrub(0.5)
         #expect(editor.transport.timeText == "00:00 / 00:03", "a scrub before the start handle stops at it")
+    }
+
+    @Test func holdingSpaceDoesNotToggleOnEveryRepeat() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+        editor.window.sendEvent(try key(" ", keyCode: 49, isARepeat: true, in: editor.window))
+
+        #expect(editor.isPlaying)
+    }
+
+    @Test func playbackEndsAtTheEndHandle() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        #expect(editor.playbackEnd == 4)
+
+        editor.timeline.onMoveEnd(3)
+        #expect(editor.playbackEnd == 3)
+        editor.timeline.onMoveEnd(3.5)
+        #expect(editor.playbackEnd == 3.5)
+    }
+
+    @Test func playingFromTheEndHandleStartsAgainFromTheStartHandle() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.timeline.onMoveStart(1)
+        editor.timeline.onMoveEnd(3)
+        #expect(editor.playhead == 3)
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+
+        #expect(editor.isPlaying)
+        #expect(editor.playhead == 1)
+    }
+
+    @Test func playbackStopsAtTheEndHandleAndParksThePlayheadOnIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.timeline.onMoveEnd(0.5)
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+        try await wait { !editor.isPlaying && editor.playhead == 0.5 }
+
+        #expect(!editor.isPlaying)
+        #expect(editor.playhead == 0.5)
+        #expect(editor.transport.timeText == "00:00 / 00:00")
+    }
+
+    @Test func pausingLeavesThePlayheadWhereThePlayerStopped() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let space = try key(" ", keyCode: 49, in: editor.window)
+
+        editor.window.sendEvent(space)
+        try await wait { editor.playerTime > 0.3 }
+        editor.window.sendEvent(space)
+
+        #expect(!editor.isPlaying)
+        #expect(editor.playhead == editor.selection.clampPlayhead(editor.playerTime))
+    }
+
+    @Test func aHandleGrabbedOffCentreMovesByTheDragNotToTheCursor() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let timeline = editor.timeline
+        timeline.onMoveStart(1)
+        timeline.onMoveEnd(3)
+        let grab = timeline.x(at: 1) - 6
+
+        try drag(timeline, fromX: grab, toX: grab)
+        #expect(editor.selection.range == 1...3)
+
+        try drag(timeline, fromX: grab, toX: grab + timeline.x(at: 2) - timeline.x(at: 1))
+        #expect(abs(editor.selection.range.lowerBound - 2) < 1e-9, "\(editor.selection.range)")
+    }
+
+    @Test func releasingAHandleJustInsideATrackEndLandsExactlyOnIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let timeline = editor.timeline
+        timeline.onMoveStart(1)
+        timeline.onMoveEnd(3)
+
+        try drag(timeline, fromX: timeline.x(at: 1) - 4, toX: timeline.x(at: 0) - 4 + 3)
+        try drag(timeline, fromX: timeline.x(at: 3) + 4, toX: timeline.x(at: 4) + 4 - 3)
+
+        #expect(editor.selection.range == 0...4)
+        #expect(!editor.isDirty)
+        #expect(timeline.time(atX: timeline.x(at: 0) + 3) == 0)
+        #expect(timeline.time(atX: timeline.x(at: 4) - 3) == 4)
+        #expect(timeline.time(atX: timeline.x(at: 0) + 8) > 0)
     }
 
     @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {

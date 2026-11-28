@@ -472,6 +472,8 @@ private struct ExportedFrame {
         )
 
         let why = "6016x3384 caps to 3840x2160, which is 1200x675 at 1200 wide, rounded down to even"
+        let fullSize = try await ProjectComposition.outputSize(project: fixture.project, folder: fixture.folder)
+        #expect(fullSize == PixelSize(width: 3840, height: 2160), "6016x3384 caps to 3840x2160: \(fullSize)")
         #expect(composition.outputSize == PixelSize(width: 1200, height: 674), "\(why): \(composition.outputSize)")
         #expect(composition.videoComposition.renderSize == CGSize(width: 1200, height: 674), "\(why)")
     }

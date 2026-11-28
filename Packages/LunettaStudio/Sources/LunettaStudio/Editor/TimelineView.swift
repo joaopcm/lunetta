@@ -2,12 +2,15 @@ import AppKit
 
 public final class TimelineView: NSView {
     private enum Drag {
-        case start, end, scrub
+        case start(grabbedAtX: CGFloat, from: Double)
+        case end(grabbedAtX: CGFloat, from: Double)
+        case scrub
     }
 
     private static let handleWidth: CGFloat = 8
     private static let verticalInset: CGFloat = 10
     private static let playheadWidth: CGFloat = 2
+    private static let endSnapZone = handleWidth / 2
 
     public var onMoveStart: (Double) -> Void = { _ in }
     public var onMoveEnd: (Double) -> Void = { _ in }
@@ -29,16 +32,23 @@ public final class TimelineView: NSView {
         bounds.insetBy(dx: Self.handleWidth * 2, dy: Self.verticalInset)
     }
 
-    private func x(at time: Double) -> CGFloat {
+    func x(at time: Double) -> CGFloat {
         guard duration > 0 else { return track.minX }
         return track.minX + track.width * CGFloat(time / duration)
     }
 
     func time(atX x: CGFloat) -> Double {
+        time(0, movedBy: x - track.minX)
+    }
+
+    private func time(_ time: Double, movedBy dx: CGFloat) -> Double {
         let track = track
-        guard duration > 0, track.width > 0, x > track.minX else { return 0 }
-        guard x < track.maxX else { return duration }
-        return duration * Double((x - track.minX) / track.width)
+        guard duration > 0, track.width > 0 else { return 0 }
+        let moved = time + duration * Double(dx / track.width)
+        let movedX = x(at: moved)
+        if movedX <= track.minX + Self.endSnapZone { return 0 }
+        if movedX >= track.maxX - Self.endSnapZone { return duration }
+        return moved
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -70,7 +80,7 @@ public final class TimelineView: NSView {
         let toStart = abs(point.x - start)
         let toEnd = abs(point.x - end)
         if min(toStart, toEnd) <= Self.handleWidth {
-            drag = toStart < toEnd ? .start : .end
+            drag = toStart < toEnd ? .start(grabbedAtX: point.x, from: range.lowerBound) : .end(grabbedAtX: point.x, from: range.upperBound)
         } else {
             drag = .scrub
             onScrub(time(atX: point.x))
@@ -78,11 +88,11 @@ public final class TimelineView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        let time = time(atX: convert(event.locationInWindow, from: nil).x)
+        let x = convert(event.locationInWindow, from: nil).x
         switch drag {
-        case .start: onMoveStart(time)
-        case .end: onMoveEnd(time)
-        case .scrub: onScrub(time)
+        case let .start(grabbedAtX, from): onMoveStart(time(from, movedBy: x - grabbedAtX))
+        case let .end(grabbedAtX, from): onMoveEnd(time(from, movedBy: x - grabbedAtX))
+        case .scrub: onScrub(time(atX: x))
         case nil: break
         }
     }
