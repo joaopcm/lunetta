@@ -619,3 +619,15 @@ private func blankingBottom(_ frame: Frame, rows count: Int) -> Frame {
     #expect(updates.map(\.state) == [.tracking, .lostOverlap, .tracking, .tracking, .tracking])
     #expect(try bytes(stitcher.image()) == rows(source, 0..<450))
 }
+
+@Test func tiledMarginsScrolledByOnePeriodDontLockTheCapture() throws {
+    let period = 64
+    let tiled = repainted(page(width: 64, height: 800)) { x, y in
+        guard x < 16 else { return nil }
+        let mixed = UInt32(y % period) &* 2_654_435_761 ^ UInt32(x) &* 40_503
+        return [UInt8(truncatingIfNeeded: mixed), UInt8(truncatingIfNeeded: mixed >> 8), UInt8(truncatingIfNeeded: mixed >> 16), 255]
+    }
+    let (stitcher, updates) = stitch(viewports(of: tiled, tops: [0, 50, 100, 100 + period, 200, 250, 300], height: 200))
+    #expect(updates.map(\.state) == Array(repeating: .tracking, count: 6))
+    #expect(try bytes(stitcher.image()) == rows(tiled, 0..<500))
+}

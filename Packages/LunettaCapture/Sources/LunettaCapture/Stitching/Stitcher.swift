@@ -188,7 +188,7 @@ public final class Stitcher {
 
     private func isSameView(_ frame: Frame) -> Bool {
         let rows = MovingRows(frame, bands: bands, stride: tuning.sampleStride)
-        let (matched, compared) = overlap(at: 0, of: rows, against: reference.rows)
+        let (matched, compared) = overlap(at: 0, of: rows, against: reference.rows, ignoringBottom: floatingZone)
         return qualifies(matched: matched, compared: compared)
     }
 
@@ -210,7 +210,14 @@ public final class Stitcher {
         return Bands(columns: columns, headerRows: header < a.height ? header : 0)
     }
 
+    /// A margin textured with a period that the scroll happens to be a multiple of looks still, and that false floating
+    /// zone can grow over every row; matching without it is what lets such a capture recover.
     private func bestShift(of rows: MovingRows, against old: MovingRows, index: VoteIndex) -> Match? {
+        bestShift(of: rows, against: old, index: index, ignoringBottom: floatingZone)
+            ?? (floatingZone > 0 ? bestShift(of: rows, against: old, index: index, ignoringBottom: 0) : nil)
+    }
+
+    private func bestShift(of rows: MovingRows, against old: MovingRows, index: VoteIndex, ignoringBottom ignored: Int) -> Match? {
         var votes: [Int: Int] = [:]
         for row in 0..<rows.count where !rows.uniform[row] {
             for oldRow in index.voters(for: rows.signatures[row]) {
@@ -224,7 +231,7 @@ public final class Stitcher {
         var best: Match?
         for (shift, voteCount) in candidates {
             if let best, voteCount + index.rowsThatNeverVote < best.matchedRows { break }
-            let (matched, compared) = overlap(at: shift, of: rows, against: old)
+            let (matched, compared) = overlap(at: shift, of: rows, against: old, ignoringBottom: ignored)
             guard qualifies(matched: matched, compared: compared) else { continue }
             if let current = best, matched < current.matchedRows || (matched == current.matchedRows && !isPreferred(shift, over: current.shift)) {
                 continue
@@ -238,9 +245,9 @@ public final class Stitcher {
         (abs(shift - lastShift), abs(shift), shift) < (abs(other - lastShift), abs(other), other)
     }
 
-    private func overlap(at shift: Int, of rows: MovingRows, against old: MovingRows) -> (matched: Int, compared: Int) {
+    private func overlap(at shift: Int, of rows: MovingRows, against old: MovingRows, ignoringBottom ignored: Int) -> (matched: Int, compared: Int) {
         var matched = 0, compared = 0
-        let rowsAboveFloatingZone = rows.count - floatingZone
+        let rowsAboveFloatingZone = rows.count - ignored
         let firstRow = max(0, -shift), endRow = min(rowsAboveFloatingZone, rowsAboveFloatingZone - shift)
         guard firstRow < endRow else { return (0, 0) }
         for row in firstRow..<endRow {
