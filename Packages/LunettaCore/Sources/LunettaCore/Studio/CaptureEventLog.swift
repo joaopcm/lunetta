@@ -10,10 +10,11 @@ public enum CaptureEvent: Codable, Equatable, Sendable {
     case key(t: Double, label: String)
     case bubble(t: Double, frame: CGRect)
     case window(t: Double, frame: CGRect)
+    case cursorVisible(t: Double, visible: Bool)
 
     var time: Double {
         switch self {
-        case .pointer(let t, _, _), .cursor(let t, _, _, _), .click(let t, _, _), .key(let t, _), .bubble(let t, _), .window(let t, _):
+        case .pointer(let t, _, _), .cursor(let t, _, _, _), .click(let t, _, _), .key(let t, _), .bubble(let t, _), .window(let t, _), .cursorVisible(let t, _):
             t
         }
     }
@@ -41,6 +42,7 @@ public struct CaptureEventLog: Equatable, Sendable {
     private var keys: [Timed<String>] = []
     private var bubbles: [Timed<CGRect>] = []
     private var windows: [Timed<CGRect>] = []
+    private var visibility: [Timed<Bool>] = []
 
     public init(_ events: [CaptureEvent]) {
         for event in events {
@@ -51,6 +53,7 @@ public struct CaptureEventLog: Equatable, Sendable {
             case .key(let t, let label): keys.append(Timed(t: t, value: label))
             case .bubble(let t, let frame): bubbles.append(Timed(t: t, value: frame))
             case .window(let t, let frame): windows.append(Timed(t: t, value: frame))
+            case .cursorVisible(let t, let visible): visibility.append(Timed(t: t, value: visible))
             }
         }
         pointers = Self.sorted(pointers)
@@ -59,6 +62,7 @@ public struct CaptureEventLog: Equatable, Sendable {
         keys = Self.sorted(keys)
         bubbles = Self.sorted(bubbles)
         windows = Self.sorted(windows)
+        visibility = Self.sorted(visibility)
     }
 
     public static func read(jsonLines: Data) -> CaptureEventLog {
@@ -89,6 +93,10 @@ public struct CaptureEventLog: Equatable, Sendable {
 
     public func cursor(at t: Double) -> CursorShape? {
         Self.lastIndex(in: cursors, atOrBefore: t).map { cursors[$0].value }
+    }
+
+    public func cursorVisible(at t: Double) -> Bool {
+        Self.lastIndex(in: visibility, atOrBefore: t).map { visibility[$0].value } ?? true
     }
 
     public func clicks(in range: ClosedRange<Double>) -> [(t: Double, point: CGPoint)] {

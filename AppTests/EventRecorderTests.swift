@@ -45,7 +45,8 @@ private struct Fixture {
         cursors: CursorImageStore(folder: fixture.cursorsFolder),
         windowID: nil,
         pointer: { CGPoint(x: 10, y: 20) },
-        cursor: { nil }
+        cursor: { nil },
+        cursorVisible: { true }
     )
 
     recorder.tick()
@@ -92,6 +93,55 @@ private struct Fixture {
     #expect(log.pointer(at: 3) == rest)
     #expect(log.pointer(at: 5) == rest)
     #expect(log.pointer(at: 5.016) == next)
+}
+
+@MainActor
+@Test func onlyCursorVisibilityChangesAreLogged() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    var time = 1.0
+    var visible = true
+    let recorder = EventRecorder(
+        writer: fixture.writer,
+        cursors: CursorImageStore(folder: fixture.cursorsFolder),
+        windowID: nil,
+        now: { time },
+        pointer: { .zero },
+        cursor: { nil },
+        cursorVisible: { visible }
+    )
+
+    for (tick, isVisible) in [(1.0, true), (2, false), (3, false), (4, true), (5, true)] {
+        time = tick
+        visible = isVisible
+        recorder.tick()
+    }
+    try recorder.stop()
+
+    let changes = try fixture.events().compactMap { event -> CaptureEvent? in
+        if case .cursorVisible = event { event } else { nil }
+    }
+    #expect(changes == [.cursorVisible(t: 2, visible: false), .cursorVisible(t: 4, visible: true)])
+}
+
+@MainActor
+@Test func aCursorAlreadyHiddenAtTheFirstTickIsLogged() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let recorder = EventRecorder(
+        writer: fixture.writer,
+        cursors: CursorImageStore(folder: fixture.cursorsFolder),
+        windowID: nil,
+        now: { 7 },
+        pointer: { .zero },
+        cursor: { nil },
+        cursorVisible: { false }
+    )
+
+    recorder.tick()
+    try recorder.stop()
+
+    #expect(try fixture.events().contains(.cursorVisible(t: 7, visible: false)))
 }
 
 @MainActor
@@ -237,6 +287,10 @@ private struct Fixture {
     let dpi = try #require(properties[kCGImagePropertyDPIWidth] as? Double)
     #expect(pixels == 32)
     #expect(abs(pixels * 72 / dpi - pointSize.width) < 0.05)
+}
+
+@Test func theCallThatTellsAHiddenCursorStillExists() {
+    #expect(EventRecorder.cursorIsDrawnInFramebuffer != nil)
 }
 
 @Test func theHostClockMatchesScreenCaptureKitsClock() {

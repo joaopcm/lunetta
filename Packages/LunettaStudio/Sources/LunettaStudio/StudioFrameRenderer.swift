@@ -109,7 +109,9 @@ public final class StudioFrameRenderer: Sendable {
     }
 
     private func cursor(in log: CaptureEventLog, at t: Double, on canvas: Canvas) -> CIImage? {
-        guard let pointer = log.pointer(at: t), let shape = log.cursor(at: t), let image = cursors.image(named: shape.image) else { return nil }
+        guard log.cursorVisible(at: t), let pointer = log.pointer(at: t), let shape = log.cursor(at: t), let image = cursors.image(named: shape.image) else {
+            return nil
+        }
         if project.mode == .window, !canvas.region.contains(pointer) { return nil }
         let scale = canvas.length(1)
         let tip = canvas.point(pointer)
