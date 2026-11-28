@@ -2048,7 +2048,10 @@ private func savedImage(_ harness: Harness) throws -> CGImage {
 
 @MainActor @Test func scrollingWithoutScrollMatchesAreaCapture() async throws {
     let frame = scrolledFrames(tops: [0])[0]
-    let harness = try Harness(capturer: FakeCapturer(scrollFrames: [frame]), selection: .area(scrollArea))
+    let stager = FakeScrollStager()
+    stager.expectedShows = 1
+    let capturer = FakeCapturer(scrollFrames: [frame, frame])
+    let harness = try Harness(capturer: capturer, scrollStager: stager, selection: .area(scrollArea))
     await harness.coordinator.run(.scrolling)
     let saved = try savedImage(harness)
     #expect(saved.width == frame.width && saved.height == frame.height)
