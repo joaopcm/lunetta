@@ -4,10 +4,14 @@ import LunettaCore
 
 enum EditorOpeningError: LocalizedError, Equatable {
     case noVideo(file: String)
+    case unlinkable(file: String, reason: String)
 
     var errorDescription: String? {
         switch self {
-        case let .noVideo(file): "\(file) has no video track, so Lunetta can't open it in the editor."
+        case let .noVideo(file):
+            "\(file) has no video track, so Lunetta can't open it in the editor."
+        case let .unlinkable(file, reason):
+            "Lunetta couldn't link \(file) to a project, so it can't open it in the editor: \(reason). Check that you can write to the file."
         }
     }
 }
@@ -15,14 +19,29 @@ enum EditorOpeningError: LocalizedError, Equatable {
 @MainActor
 enum EditorOpening {
     static func project(for file: URL, store: ProjectStore, settings: LunettaSettings, now: Date) async throws -> RecordingProject {
-        if let id = ProjectLink.read(file), var project = try? store.load(id) {
-            if project.output.file.standardizedFileURL != file.standardizedFileURL {
-                project.output.file = file
-                try store.save(project)
-            }
-            return project
+        guard let id = ProjectLink.read(file), var project = try linkedProject(id, in: store) else {
+            return try await importing(file, into: store, settings: settings, now: now)
         }
-        return try await importing(file, into: store, settings: settings, now: now)
+        if isSameFile(project.output.file, file) { return project }
+        if ProjectLink.read(project.output.file) == id {
+            return try await importing(file, into: store, settings: settings, now: now)
+        }
+        project.output.file = file
+        try store.save(project)
+        return project
+    }
+
+    private static func linkedProject(_ id: UUID, in store: ProjectStore) throws -> RecordingProject? {
+        guard FileManager.default.fileExists(atPath: store.folder(for: id).path) else { return nil }
+        return try store.load(id)
+    }
+
+    private static func isSameFile(_ first: URL, _ second: URL) -> Bool {
+        if first.standardizedFileURL == second.standardizedFileURL { return true }
+        guard let firstID = try? first.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+              let secondID = try? second.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        else { return false }
+        return firstID.isEqual(secondID)
     }
 
     private static func importing(_ file: URL, into store: ProjectStore, settings: LunettaSettings, now: Date) async throws -> RecordingProject {
@@ -41,9 +60,14 @@ enum EditorOpening {
         )
         let folder = try store.create(project)
         do {
-            try FileManager.default.copyItem(at: file, to: folder.appending(path: part.screen))
+            let screen = folder.appending(path: part.screen)
+            try await Task.detached { try FileManager.default.copyItem(at: file, to: screen) }.value
             try Data().write(to: folder.appending(path: part.events))
-            try ProjectLink.write(project.id, to: file)
+            do {
+                try ProjectLink.write(project.id, to: file)
+            } catch {
+                throw EditorOpeningError.unlinkable(file: file.lastPathComponent, reason: String(cString: strerror(error.code.rawValue)))
+            }
         } catch {
             try? store.delete(project.id)
             throw error

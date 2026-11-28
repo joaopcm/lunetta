@@ -3,7 +3,7 @@ import Foundation
 enum ProjectLink {
     static let attribute = "com.joaopcm.lunetta.project"
 
-    static func write(_ id: UUID, to file: URL) throws {
+    static func write(_ id: UUID, to file: URL) throws(POSIXError) {
         let value = Data(id.uuidString.utf8)
         let result = value.withUnsafeBytes { bytes in
             setxattr(file.path, attribute, bytes.baseAddress, bytes.count, 0, 0)

@@ -107,3 +107,62 @@ import Testing
     #expect(projects.isEmpty)
     #expect(ProjectLink.read(file) == nil)
 }
+
+@MainActor @Test func aDuplicatedFileIsImportedNotStolen() async throws {
+    let library = try Library()
+    defer { library.remove() }
+    let original = library.file("Recording.mp4")
+    try await writeScreen(to: original, seconds: 1)
+    let project = try await EditorOpening.project(for: original, store: library.store, settings: library.settings, now: library.now)
+    let duplicate = library.file("Recording copy.mp4")
+    try FileManager.default.copyItem(at: original, to: duplicate)
+    #expect(ProjectLink.read(duplicate) == project.id)
+
+    let copied = try await EditorOpening.project(for: duplicate, store: library.store, settings: library.settings, now: library.now)
+    let reopened = try await EditorOpening.project(for: original, store: library.store, settings: library.settings, now: library.now)
+
+    #expect(copied.id != project.id)
+    #expect(copied.origin == .imported)
+    #expect(copied.output.file == duplicate)
+    #expect(ProjectLink.read(duplicate) == copied.id)
+    #expect(reopened == project)
+    #expect(try library.store.load(project.id).output.file == original)
+    #expect(ProjectLink.read(original) == project.id)
+}
+
+@MainActor @Test func aLinkToANewerProjectSaysUpdateLunetta() async throws {
+    let library = try Library()
+    defer { library.remove() }
+    let file = library.file("Newer.mp4")
+    try await writeScreen(to: file, seconds: 1)
+    let id = UUID()
+    let folder = library.store.folder(for: id)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let projectFile = folder.appending(path: "project.json")
+    try Data(#"{"schemaVersion": 3}"#.utf8).write(to: projectFile)
+    try ProjectLink.write(id, to: file)
+
+    await #expect(throws: ProjectError.unsupportedVersion(found: 3, supported: RecordingProject.currentSchemaVersion, file: projectFile.path)) {
+        try await EditorOpening.project(for: file, store: library.store, settings: library.settings, now: library.now)
+    }
+
+    let projects = try FileManager.default.contentsOfDirectory(atPath: library.root.appending(path: "Projects").path)
+    #expect(projects == [id.uuidString])
+    #expect(ProjectLink.read(file) == id)
+}
+
+@MainActor @Test func anImportThatCantLinkSaysWhichFileAndWhy() async throws {
+    let library = try Library()
+    defer { library.remove() }
+    let file = library.file("ReadOnly.mp4")
+    try await writeScreen(to: file, seconds: 1)
+    try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+
+    let error = await #expect(throws: EditorOpeningError.unlinkable(file: "ReadOnly.mp4", reason: "Permission denied")) {
+        try await EditorOpening.project(for: file, store: library.store, settings: library.settings, now: library.now)
+    }
+
+    #expect(error?.localizedDescription == "Lunetta couldn't link ReadOnly.mp4 to a project, so it can't open it in the editor: Permission denied. Check that you can write to the file.")
+    let projects = (try? FileManager.default.contentsOfDirectory(atPath: library.root.appending(path: "Projects").path)) ?? []
+    #expect(projects.isEmpty)
+}
