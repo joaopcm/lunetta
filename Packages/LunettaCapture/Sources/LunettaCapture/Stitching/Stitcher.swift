@@ -354,7 +354,9 @@ public final class Stitcher {
 
     private func makeImage(rows: Range<Int>) -> CGImage? {
         let rowBytes = bands.columns.count * 4
-        guard !rows.isEmpty, let buffer = NSMutableData(length: rowBytes * rows.count) else { return nil }
+        guard !rows.isEmpty, let buffer = CFDataCreateMutable(nil, rowBytes * rows.count) else { return nil }
+        CFDataSetLength(buffer, rowBytes * rows.count)
+        let bytes = CFDataGetMutableBytePtr(buffer)!
         for (index, row) in rows.enumerated() {
             let contentRow = row - bands.headerRows
             let source = if row < bands.headerRows {
@@ -364,7 +366,7 @@ public final class Stitcher {
             } else {
                 segment(deepest.frame, row: bands.headerRows + contentRow - deepest.top, columns: bands.columns)
             }
-            source.withUnsafeBytes { buffer.mutableBytes.advanced(by: index * rowBytes).copyMemory(from: $0.baseAddress!, byteCount: rowBytes) }
+            source.withUnsafeBytes { UnsafeMutableRawPointer(bytes + index * rowBytes).copyMemory(from: $0.baseAddress!, byteCount: rowBytes) }
         }
         guard let provider = CGDataProvider(data: buffer) else { return nil }
         return CGImage(
