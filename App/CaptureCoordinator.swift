@@ -812,6 +812,7 @@ final class CaptureCoordinator {
     private func stitch(_ frames: AsyncThrowingStream<Frame, any Error>, previewRows: Int) -> Task<CGImage?, any Error> {
         Task.detached { [self] in
             var stitcher: Stitcher?
+            var shown: StitchUpdate?
             for try await frame in frames {
                 guard !Task.isCancelled else { return nil }
                 guard let current = stitcher else {
@@ -820,6 +821,8 @@ final class CaptureCoordinator {
                     continue
                 }
                 let update = current.append(frame)
+                guard update != shown else { continue }
+                shown = update
                 let preview = current.tail(maxRows: previewRows)
                 await showOnStage(update, preview: preview)
             }

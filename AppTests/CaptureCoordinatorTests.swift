@@ -2106,3 +2106,16 @@ private func savedImage(_ harness: Harness) throws -> CGImage {
     #expect(try harness.savedFiles().isEmpty)
     #expect(await capturer.scrollStopCount == 1)
 }
+
+@MainActor @Test func scrollingShowsOnlyChangedUpdates() async throws {
+    let stager = FakeScrollStager()
+    stager.expectedShows = 3
+    let capturer = FakeCapturer(scrollFrames: scrolledFrames(tops: [0, 40, 40, 40, 80]))
+    let harness = try Harness(capturer: capturer, scrollStager: stager, selection: .area(scrollArea))
+    await harness.coordinator.run(.scrolling)
+    #expect(stager.shown.map(\.update) == [
+        StitchUpdate(state: .tracking, height: scrollFrameHeight + 40, appendedRows: 40),
+        StitchUpdate(state: .tracking, height: scrollFrameHeight + 40, appendedRows: 0),
+        StitchUpdate(state: .tracking, height: scrollFrameHeight + 80, appendedRows: 40),
+    ])
+}
