@@ -196,18 +196,16 @@ public final class Stitcher {
 
     private func learnBands(_ a: Frame, _ b: Frame) -> Bands {
         let width = a.width
-        let aColumns = a.columnSignatures(stride: 1), bColumns = b.columnSignatures(stride: 1)
         var leading = 0
-        while leading < width && aColumns[leading] == bColumns[leading] { leading += 1 }
+        while leading < width && a.hasSameColumn(leading, as: b) { leading += 1 }
         var trailing = width
-        while trailing > leading && aColumns[trailing - 1] == bColumns[trailing - 1] { trailing -= 1 }
+        while trailing > leading && a.hasSameColumn(trailing - 1, as: b) { trailing -= 1 }
         while leading > 0 && a.isUniformColumn(leading - 1) { leading -= 1 }
         while trailing < width && a.isUniformColumn(trailing) { trailing += 1 }
         let columns = leading < trailing ? leading..<trailing : 0..<width
 
-        let aRows = a.rowSignatures(columns: columns, stride: 1), bRows = b.rowSignatures(columns: columns, stride: 1)
         var header = 0
-        while header < a.height && aRows[header] == bRows[header] { header += 1 }
+        while header < a.height && a.hasSameRow(header, as: header, of: b, columns: columns) { header += 1 }
         while header > 0 && a.isUniformRow(header - 1, columns: columns) { header -= 1 }
         return Bands(columns: columns, headerRows: header < a.height ? header : 0)
     }
@@ -287,9 +285,8 @@ public final class Stitcher {
         var row = max(committedRows, new.top)
         while row < end {
             let newRow = bands.headerRows + row - new.top
-            let shown = segment(new.frame, row: newRow, columns: bands.columns)
-            if shown != segment(old.frame, row: bands.headerRows + row - old.top, columns: bands.columns)
-                && shown != segment(old.frame, row: newRow, columns: bands.columns) {
+            if !new.frame.hasSameRow(newRow, as: bands.headerRows + row - old.top, of: old.frame, columns: bands.columns)
+                && !new.frame.hasSameRow(newRow, as: newRow, of: old.frame, columns: bands.columns) {
                 break
             }
             row += 1

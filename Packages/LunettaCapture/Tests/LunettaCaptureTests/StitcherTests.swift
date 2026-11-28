@@ -102,21 +102,6 @@ private func set(_ frame: Frame, x: Int, y: Int, to value: UInt8) -> Frame {
     #expect(rows[0] == rows[1])
 }
 
-@Test func columnSignaturesLineUpAcrossColumnShift() {
-    let source = page(width: 64, height: 100)
-    let whole = source.columnSignatures(stride: 1)
-    let shifted = source.cropped(columns: 5..<64, rows: 0..<100).columnSignatures(stride: 1)
-    #expect(Array(whole[5...]) == shifted)
-    #expect(Set(whole).count == whole.count)
-}
-
-@Test func columnStrideStillSeesLastRow() {
-    let base = solid(width: 2, height: 52)
-    let frame = set(base, x: 1, y: 51, to: 200)
-    let columns = frame.columnSignatures(stride: 7)
-    #expect(columns[0] != columns[1])
-}
-
 @Test func uniformRowAndColumnNeedEveryPixelIdentical() {
     let frame = set(solid(width: 8, height: 6), x: 2, y: 4, to: 200)
     #expect(frame.isUniformRow(3, columns: 0..<8))

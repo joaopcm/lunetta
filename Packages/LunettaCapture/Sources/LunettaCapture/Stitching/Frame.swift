@@ -82,23 +82,28 @@ public struct Frame: Sendable {
         }
     }
 
-    func columnSignatures(stride: Int) -> [UInt64] {
-        precondition(stride > 0, "stride \(stride) must be positive")
-        let sampledRows = Self.samples(in: 0..<height, stride: stride)
-        return pixels.withUnsafeBufferPointer { bytes in
-            var hashes = [UInt64](repeating: Self.fnvOffsetBasis, count: width)
-            for y in sampledRows {
-                for x in 0..<width {
-                    hashes[x] = Self.mix(hashes[x], bytes, at: y * bytesPerRow + x * 4)
-                }
-            }
-            return hashes
-        }
-    }
-
     func hasSamePixels(as other: Frame) -> Bool {
         pixels.count == other.pixels.count && pixels.withUnsafeBytes { a in
             other.pixels.withUnsafeBytes { b in memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0 }
+        }
+    }
+
+    func hasSameColumn(_ x: Int, as other: Frame) -> Bool {
+        pixels.withUnsafeBytes { a in
+            other.pixels.withUnsafeBytes { b in
+                (0..<height).allSatisfy {
+                    a.loadUnaligned(fromByteOffset: $0 * bytesPerRow + x * 4, as: UInt32.self)
+                        == b.loadUnaligned(fromByteOffset: $0 * other.bytesPerRow + x * 4, as: UInt32.self)
+                }
+            }
+        }
+    }
+
+    func hasSameRow(_ y: Int, as otherY: Int, of other: Frame, columns: Range<Int>) -> Bool {
+        pixels.withUnsafeBytes { a in
+            other.pixels.withUnsafeBytes { b in
+                memcmp(a.baseAddress! + y * bytesPerRow + columns.lowerBound * 4, b.baseAddress! + otherY * other.bytesPerRow + columns.lowerBound * 4, columns.count * 4) == 0
+            }
         }
     }
 
