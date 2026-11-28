@@ -70,6 +70,23 @@ struct CaptureEventLogTests {
         #expect(found.map(\.point) == [CGPoint(x: 2, y: 2), CGPoint(x: 3, y: 3)])
     }
 
+    @Test func theCursorIsVisibleUntilALogSaysOtherwise() {
+        let log = CaptureEventLog([
+            .cursorVisible(t: 3, visible: true),
+            .cursorVisible(t: 2, visible: false),
+        ])
+        #expect(log.cursorVisible(at: 1.9))
+        #expect(!log.cursorVisible(at: 2))
+        #expect(!log.cursorVisible(at: 2.9))
+        #expect(log.cursorVisible(at: 3))
+        #expect(CaptureEventLog([.pointer(t: 1, x: 0, y: 0)]).cursorVisible(at: 5))
+    }
+
+    @Test func aCursorVisibilityLineDecodes() {
+        let line = Data(#"{"cursorVisible":{"t":2,"visible":false}}"#.utf8)
+        #expect(CaptureEventLog.read(jsonLines: line) == CaptureEventLog([.cursorVisible(t: 2, visible: false)]))
+    }
+
     private let sample: [CaptureEvent] = [
         .pointer(t: 1, x: 1, y: 2),
         .cursor(t: 1, image: "abc.png", hotspotX: 4, hotspotY: 5),

@@ -31,7 +31,7 @@ each one came out of a review and none of the tests can reach it.
 
 ## while you're at it
 
-- [ ] rerun `swift run -c release RenderBenchmark 6016x3384` on AC with the Mac idle. the 6K full-size H.264 case took 405.6 s on battery against the spike's 222.8 s. the memory peak sets the budget, so this only changes the time column.
+- [x] rerun `swift run -c release RenderBenchmark 6016x3384` on AC. the 6K full-size H.264 case took 278.3 s and 450.6 s: VideoToolbox has no hardware H.264 encoder at that size, so it runs in software and follows the load. see `docs/perf/2026-11-28-render.md`.
 
 ## questions for you
 
