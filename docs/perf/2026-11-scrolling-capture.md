@@ -385,8 +385,13 @@ and 651 MB for a whole 6016x3384 display, and only while the consumer is behind.
 sweep's stuck runs kept growing it, and footprint peaked at 1088 MB in the 1/120 s run (the stitched image and the
 harness's PNG dumps included).
 
-Every drop logs an error (`com.joaopcm.lunetta`, category `scrolling-capture`) naming `scrollingBufferedFrames`, the
-limit and the drop count. The stitcher then sees a bigger jump, and `.lostOverlap` if the jump is past the overlap.
+Drops are counted, and when the capture ends one error is logged with the count (`com.joaopcm.lunetta`, category
+`scrolling-capture`): `Scrolling capture dropped <n> frames: the consumer fell more than scrollingBufferedFrames=8 frames
+behind.` Logging every drop fired about 20 times a second when the consumer fell behind. The stitcher then sees a bigger
+jump, and `.lostOverlap` if the jump is past the overlap.
+
+After the fix wave (Task 7 below), the slowest `append` in the harness is 51.8–59.6 ms (scroll runs, a 40,000 px stitch
+growing its buffer), so 8 frames is still twice what arrives during the slowest append.
 
 ## Task 7: perf receipt
 
@@ -421,26 +426,87 @@ Input events count the whole 240 s of each launch.
 A throwaway Swift Testing test in `LunettaCaptureTests` (not committed), `swift test -c release -Xswiftc
 -enable-testing`. It does what `CaptureCoordinator.captureScrolling` does after the selection:
 `ScreenCapturer().scrollingFrames(of:displays:)` (1/30 s, depth 3, buffer 8), a detached task running
-`Stitcher(first:tuning: .measured)`, then `append` and `tail(maxRows: 192)` (the stage's 96 pt preview at 2x) per frame.
-At the end, `stop()` and `image()`. The area is 1400x900 pt (2800x1800 px) inset in Safari's window, the same for every
-run. Usage is the harness process's own, over 30 s, with footprint polled every second. Pages are local: 5000 diff-like
-lines, either still or scrolled by `requestAnimationFrame` at 600 pt/s (the Task 4 page).
+`Stitcher(first:tuning: .measured)`, then per frame `append`, and `tail(maxRows: 192)` (the stage's 96 pt preview at 2x)
+only when the update differs from the last one shown. At the end, `stop()` and `image()`. Usage is the harness process's
+own over 30 s, footprint polled every second.
 
-| run | on top of the area | footprint start → peak | CPU | wakeups | frames in 30 s | stitcher |
-| --- | --- | --- | --- | --- | --- | --- |
-| baseline, no stream | | 10.7 MB, 10.6 MB, 10.7 MB | 0.020%, 0.016%, 0.020% | 0.97/s, 1.07/s, 0.97/s | | |
-| scrolling page | Safari, `scroll.html` | 270 → 484 MB | 8.0% | 1.07/s | 245 | 275 tracking, 0 lost; 2800x12650 out, stop+image 43 ms |
-| video playing (5 runs) | Dia, owner's video | 184–367 → 517–1753 MB | 71–106% | 1.03/s | 602–848 | ~all `lostOverlap` |
-| 60 s after stop | | 179 MB, 610 MB, 180 MB | 0.026%, 0.025%, 0.024% | 1.07/s, 1.00/s, 1.00/s | | |
+Nothing on screen belongs to the owner's apps. The harness opens its own borderless window (a separate helper process,
+accessory, never activated) on top of the area, 1400x900 pt at (200, 300) (2800x1800 px frames), and logs the top window
+over the area before and after each run (always the helper). The page is 4000 diff-like lines (13/21 pt Menlo, green
+and red rows), in these modes:
 
-- **Still page: not measured.** In 3 tries, `open -a Safari` didn't keep Safari in front of the owner's Dia window. The
-  harness logs the top window before and after each run (from the second try on), and those still runs had Dia's video on top. The harness
-  stopped there rather than pull Safari over the owner's video again.
-- Scrolling: 8.0% CPU at 8 frames/s. Safari was on top but not the active app, so it likely painted the page less
-  often than 30 fps.
-- The video runs give a worst case for the stage: the content changes in every frame and never scrolls. CPU stays at
-  about one core, and footprint climbs about 2.2 MB per frame, to 1.7 GB in 30 s. It drops when the stream stops (179 MB
-  60 s later), so frames are held until the stage closes. Neither the frame buffer (8 frames, 161 MB) nor the stitched
-  image (2800x1800) accounts for it. Not fixed here.
-- After stop, CPU and wakeups match the no-stream baseline. So the stream and the stitch task are gone. Footprint does
-  not go back to 10 MB: ScreenCaptureKit stays loaded, and malloc keeps pages it has freed. One of 3 runs held 610 MB.
+- still: nothing moves
+- caret: a 1 px x 16 pt black bar toggles every 0.25 s (2 Hz blink)
+- change: the page jumps 997 lines every 1/60 s, so every frame is new content that never overlaps (a video's worst case)
+- scroll: 10 pt every 1/60 s, 600 pt/s, about 40 px between frames at 1/30 s
+
+The page is pre-rendered into `CALayer` tiles in the display's color space and scrolled by moving the layer, like a
+composited browser page. A first helper drew the page with `NSView.draw` (plain and inside an `NSScrollView`, with or
+without layer backing): its scrolled rows came out ±1 off in every channel, matching only at shifts that are multiples of
+32 px, so 787 of 901 scroll frames lost overlap. That is AppKit dithering into the window's backing store, anchored to
+the window, not the capture: the layer-tile page gives byte-identical rows (122 of 122 frames tracked).
+
+Before is `a6712aa` (the commit before this fix wave) with the same harness, `tail` on every frame like its coordinator.
+After is `2c12e7c`.
+
+| run | build | footprint start → peak | CPU | wakeups | frames in 30 s | stitcher | append p50 / p95 / max ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline, no stream | before | 10.7 MB | 0.020% | 1.30/s | | | |
+| baseline, no stream | after | 10.5 MB | 0.018% | 0.97/s | | | |
+| still | before | 12.3 → 31.9 MB | 0.204% | 1.43/s | 1 | | |
+| still | after | 12.5 → 32.1 MB, 12.3 → 53.3 MB | 0.200%, 0.377% | 1.17/s, 1.23/s | 1, 8 | 7 tracking | 0.5 / 1.8 / 1.8 |
+| caret | before | 51.3 → 54.0 MB | 8.303% | 1.07/s | 127 | 126 tracking, 126 shown | 15.2 / 21.4 / 22.8 |
+| caret | after | 53.5 → 53.5 MB | 3.433% | 1.03/s | 126 | 125 tracking, 1 shown | 3.4 / 6.8 / 7.2 |
+| change | before | 58.7 → 282.2 MB | 23.442% | 1.03/s | 914 | 898 lost, 15 tracking, 913 shown | 6.0 / 7.6 / 64.3 |
+| change | after | 53.3 → 87.0 MB | 10.343% | 1.13/s | 912 | 893 lost, 18 tracking, 37 shown | 2.8 / 3.5 / 4.3 |
+| scroll (3 runs) | after | 12.2–87.1 → 1079–1101 MB | 15.8–20.9% | 1.03–1.20/s | 898–926 | all tracking, 0 lost; 2800x38440–39660 out | 4.1–5.8 / 5.0–6.7 / 51.8–59.6 |
+| 60 s after stop, change last | before | 13.4 MB | 0.027% | 1.03/s | | | |
+| 60 s after stop, change last | after | 12.9 MB | 0.027% | 1.07/s | | | |
+| 60 s after stop, scroll last | after | 12.7 MB, 423.5 MB, 1519 → 1128 MB | 0.020–0.025% | 0.97–1.03/s | | | |
+
+- Still: about 0.2–0.4% CPU, against 0.02% with no stream. ScreenCaptureKit sends a frame only when the window server
+  redraws the area (1 or 8 in 30 s), and an identical frame now costs a `memcmp` (0.5 ms p50). Footprint is
+  ScreenCaptureKit loading plus the first frame and the stitcher's copy of it.
+- Caret: 8.3% → 3.4% CPU. Each blink is a new frame that matches at shift 0, and it no longer reaches `tail` or the
+  stage (1 show in 30 s instead of 126).
+- Change: no more climb (the old run grew 58.7 → 282 MB in 30 s, the 2026-11-28 Dia runs reached 1.7 GB). CPU halves.
+- Scroll: the area moves 1200 px/s, so 30 s fills the 40,000 px `maxOutputHeight` (38,440–39,660 px out). The peak is
+  the stitch itself: 39,140 rows x 2800 px x 4 B = 438 MB committed plus growth copies, then `image()` copies it once
+  more (1519 MB right after). Same order as the `maxOutputHeight` receipt (80,000 px peaks ~2.9 GB).
+- After stop, CPU and wakeups are back at the no-stream baseline: the stream and the stitch task are gone, and the
+  `Stitcher` is deallocated as soon as `image()` returns (checked with a weak reference). Footprint is another story
+  after a 40,000 px stitch: it stayed at 1052–1490 MB for at least 10 s after the last reference went away,
+  `malloc_zone_pressure_relief` released 0 MB, and 60 s later it was 12.7 MB in one run, 423.5 MB and 1128 MB in two
+  others. Freed large blocks are still charged to the process until the system reclaims them. Not fixed here.
+
+### stitcher costs, before and after the fix wave
+
+Release, Mac16,8, 2800x1800 frames, median of 8–12 appends (probe outside the repo):
+
+| frame | before | after |
+| --- | --- | --- |
+| identical to the reference, bands learned | 2.3 ms | 0.3 ms |
+| changing, bands not learned yet (noise, a video's worst case) | 50.3 ms | 2.2 ms |
+| first append that learns the bands, synthetic page | 71.7 ms | 3.9 ms |
+| first append that learns the bands, `github-pr` fixture (2200x1600) | 39.5 ms | 6.2 ms |
+| first append that learns the bands, `notion` fixture (2600x1600) | 62.4 ms | 15.4 ms |
+| caret blink before bands, mostly white page | 7.2 ms (before the `memcmp` uniform-row check) | 3.2 ms |
+| scroll frame, mostly white page | 7.9 ms (same) | 2.9 ms |
+
+`learnBands` used to hash every pixel of both frames twice (column signatures, then row signatures, at stride 1). It now
+compares columns and rows directly and stops at the first difference, so a frame that moved everywhere costs almost
+nothing to refuse.
+
+### preview memory
+
+`tail()` built its buffer with `NSMutableData`, which ended up in the autorelease pool. Buffered frames make
+`AsyncThrowingStream.next()` return without suspending, so a consumer that is behind never drains the pool until the
+capture stops. Probe: 120 x (`append` + `tail(maxRows: 192)`) at 2800x1800 in a detached loop that never suspends:
+99 → 349 MB before (+250 MB, about 2.08 MB per iteration, one 192-row preview each), 99 → 101 MB after
+(`CFDataCreateMutable`, released with the image).
+
+### real pages, after the fix wave
+
+`realPageStitches` share of each frame's moving rows that match the image where it was placed (the test asks for ≥
+0.73): `github-pr` 0.877–1.000 before, 0.886–0.977 after; `notion` 0.871–1.000 before and after. Output heights are
+unchanged (5226 and 2888 px).
