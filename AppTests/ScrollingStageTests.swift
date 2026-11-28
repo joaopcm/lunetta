@@ -97,6 +97,18 @@ import Testing
         #expect(stage.statusText == "Scroll back — lost the overlap")
     }
 
+    @Test func aGrowingHeightWidensTheControlsOfANarrowArea() throws {
+        let stage = ScrollingStage()
+        stage.prepare(CGRect(x: 200, y: 300, width: 120, height: 400), on: display)
+        defer { stage.dismiss() }
+        let controls = try #require(stage.windows.last)
+        let width = controls.frame.width
+
+        stage.show(StitchUpdate(state: .tracking, height: 40_000, appendedRows: 39_200), preview: nil)
+
+        #expect(controls.frame.width > width)
+    }
+
     @Test func statusNamesTheProblemOrNothing() {
         #expect(ScrollingStage.status(for: .tracking) == nil)
         #expect(ScrollingStage.status(for: .lostOverlap) == "Scroll back — lost the overlap")

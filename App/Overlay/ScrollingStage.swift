@@ -70,12 +70,12 @@ final class ScrollingStage: ScrollStaging {
         guard outcome == nil, let controls, let panel = windows.last else { return }
         let height = Self.heightLabel(pixels: update.height, scale: scale)
         let status = Self.status(for: update.state)
-        let statusChanged = status != statusText
+        let labelsResized = status != statusText || height.count != heightText.count
         heightText = height
         statusText = status
         controls.render(height: height, status: status)
         if let preview { controls.showPreview(preview, scale: scale) }
-        if statusChanged { place(panel) }
+        if labelsResized { place(panel) }
     }
 
     func dismiss() {
