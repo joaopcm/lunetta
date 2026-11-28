@@ -107,10 +107,13 @@ public struct Frame: Sendable {
         }
     }
 
+    /// Every pixel equals the next one exactly when the row equals itself shifted by one pixel.
     func isUniformRow(_ y: Int, columns: Range<Int>) -> Bool {
-        guard let first = columns.first else { return true }
-        let reference = y * bytesPerRow + first * 4
-        return columns.allSatisfy { isSamePixel(y * bytesPerRow + $0 * 4, reference) }
+        guard columns.count > 1 else { return true }
+        return pixels.withUnsafeBytes { bytes in
+            let start = bytes.baseAddress! + y * bytesPerRow + columns.lowerBound * 4
+            return memcmp(start, start + 4, (columns.count - 1) * 4) == 0
+        }
     }
 
     func isUniformColumn(_ x: Int) -> Bool {
