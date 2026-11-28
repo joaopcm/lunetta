@@ -597,3 +597,25 @@ func toastOneBlockTallAppearsOnce(block: Int) throws {
     #expect(updates.map(\.state) == [.tracking, .tracking, .tracking])
     #expect(stitcher.headerRows == 0)
 }
+
+private func blankingBottom(_ frame: Frame, rows count: Int) -> Frame {
+    repainted(frame) { _, y in y >= frame.height - count ? white : nil }
+}
+
+@Test func latePaintBelowTheOverlapIsNotCommitted() throws {
+    let source = page(width: 64, height: 600)
+    var frames = viewports(of: source, tops: [0, 50, 75, 100], height: 200)
+    frames[1] = blankingBottom(frames[1], rows: 10)
+    let (stitcher, updates) = stitch(frames)
+    #expect(updates.map(\.state) == [.tracking, .tracking, .tracking])
+    #expect(try bytes(stitcher.image()) == rows(source, 0..<300))
+}
+
+@Test func scrollingBackOverALatePaintRecoversThePaintedRows() throws {
+    let source = page(width: 64, height: 800)
+    var frames = viewports(of: source, tops: [0, 100, 200, 50, 150, 250], height: 200)
+    frames[1] = blankingBottom(frames[1], rows: 60)
+    let (stitcher, updates) = stitch(frames)
+    #expect(updates.map(\.state) == [.tracking, .lostOverlap, .tracking, .tracking, .tracking])
+    #expect(try bytes(stitcher.image()) == rows(source, 0..<450))
+}

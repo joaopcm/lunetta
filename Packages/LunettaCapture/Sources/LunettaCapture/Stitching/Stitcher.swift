@@ -260,12 +260,32 @@ public final class Stitcher {
     private func accept(_ frame: Frame, rows: MovingRows, shift: Int) {
         let top = reference.top + shift
         updateFloatingZone(old: reference.frame, new: frame)
+        let old = Placed(frame: reference.frame, top: reference.top)
         // The new frame no longer shows rows above its top, so they come from the old one even under its floating
         // zone; otherwise the page would skip them.
-        commit(Placed(frame: reference.frame, top: reference.top), through: max(reference.top + movingRowCount - floatingZone, top))
+        commit(old, through: max(confirmedEnd(of: old, by: Placed(frame: frame, top: top)), top))
         reference = Reference(frame: frame, top: top, rows: rows, index: rows.index())
         lastShift = shift
         if top >= deepest.top { deepest = Placed(frame: frame, top: top) }
+    }
+
+    /// Committing from low in the old frame keeps per-section sticky headers (GitHub's file headers) out of the image,
+    /// but those rows may still be painting (Task 0: GitHub's next file, Notion blocks). So they are only committed
+    /// while the new frame shows the same row. A row the new frame shows unchanged on screen is its own sticky overlay,
+    /// not a disagreement.
+    private func confirmedEnd(of old: Placed, by new: Placed) -> Int {
+        let end = min(old.top + movingRowCount - floatingZone, new.top + movingRowCount)
+        var row = max(committedRows, new.top)
+        while row < end {
+            let newRow = bands.headerRows + row - new.top
+            let shown = segment(new.frame, row: newRow, columns: bands.columns)
+            if shown != segment(old.frame, row: bands.headerRows + row - old.top, columns: bands.columns)
+                && shown != segment(old.frame, row: newRow, columns: bands.columns) {
+                break
+            }
+            row += 1
+        }
+        return row
     }
 
     private func updateFloatingZone(old: Frame, new: Frame) {
