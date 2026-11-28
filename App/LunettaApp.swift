@@ -99,6 +99,7 @@ final class AppState {
             clickRings: clickRings,
             camera: camera,
             stager: recordingStage,
+            scrollStager: ScrollingStage(),
             selector: SelectionOverlayController(
                 showsMagnifier: { [settings] in settings.showMagnifierWhileSelecting },
                 snapshot: { try await capturer.captureDisplay($0) }
@@ -129,6 +130,7 @@ final class AppState {
         )
         let shortcuts: [(KeyboardShortcuts.Name, CaptureMode)] = [
             (.captureArea, .area),
+            (.captureScrolling, .scrolling),
             (.captureWindow, .window),
             (.captureFullScreen, .fullScreen),
         ]
@@ -237,6 +239,8 @@ private struct MenuContent: View {
     var body: some View {
         Button("Capture Area") { state.capture(.area) }
             .globalKeyboardShortcut(.captureArea)
+        Button("Capture Scrolling") { state.capture(.scrolling) }
+            .globalKeyboardShortcut(.captureScrolling)
         Button("Capture Window") { state.capture(.window) }
             .globalKeyboardShortcut(.captureWindow)
         Button("Capture Full Screen") { state.capture(.fullScreen) }
