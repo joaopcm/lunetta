@@ -127,6 +127,25 @@ private let arrowAt300x250: [CaptureEvent] = [
     #expect(frame.at(206, 142).isScreenGray)
 }
 
+@Test func aCursorMacOSHidWhileTypingIsNotDrawnButClicksStill() throws {
+    let studio = try renderer(project(), events: [arrowAt300x250 + [
+        .cursorVisible(t: 1, visible: false),
+        .click(t: 2, x: 350, y: 250),
+        .cursorVisible(t: 3, visible: true),
+    ]])
+    func frame(at t: Double) -> Rendered {
+        render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+    }
+
+    #expect(frame(at: 0.5).at(199, 150).isCursorBlack)
+    let hidden = frame(at: 2.05)
+    #expect(hidden.at(199, 150).isScreenGray)
+    #expect(hidden.at(206, 143).isScreenGray)
+    let ring = hidden.at(250, 150)
+    #expect(ring.r > ring.g + 15)
+    #expect(frame(at: 3.5).at(199, 150).isCursorBlack)
+}
+
 @Test func aRetinaCursorKeepsItsPointSize() throws {
     let retina = PixelSize(width: 800, height: 600)
     let studio = try renderer(project(), events: [arrowAt300x250], cursors: cursorFolder(pixels: 16, dpi: 144), source: retina, output: retina)

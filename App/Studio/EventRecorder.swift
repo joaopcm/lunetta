@@ -18,11 +18,13 @@ final class EventRecorder {
     private let now: () -> Double
     private let pointer: () -> CGPoint
     private let cursor: () -> NSCursor?
+    private let cursorVisible: () -> Bool
     private let windowFrame: (UInt32) -> CGRect?
 
     private var lastPointer: (point: CGPoint, t: Double)?
     private var lastTick: Double?
     private var lastShape: CursorShape?
+    private var lastVisible = true
     private var lastWindowFrame: CGRect?
     private var monitors: [Any] = []
     private var link: CADisplayLink?
@@ -35,6 +37,7 @@ final class EventRecorder {
         now: @escaping () -> Double = CACurrentMediaTime,
         pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation },
         cursor: @escaping () -> NSCursor? = { NSCursor.currentSystem },
+        cursorVisible: @escaping () -> Bool = EventRecorder.systemCursorVisible,
         windowFrame: @escaping (UInt32) -> CGRect? = EventRecorder.windowFrame
     ) {
         self.writer = writer
@@ -43,6 +46,7 @@ final class EventRecorder {
         self.now = now
         self.pointer = pointer
         self.cursor = cursor
+        self.cursorVisible = cursorVisible
         self.windowFrame = windowFrame
     }
 
@@ -83,6 +87,7 @@ final class EventRecorder {
         }
         lastTick = t
         logCursorChange(at: t)
+        logVisibilityChange(at: t)
         if let windowID, let frame = windowFrame(windowID), frame != lastWindowFrame {
             lastWindowFrame = frame
             record(.window(t: t, frame: frame))
@@ -104,6 +109,21 @@ final class EventRecorder {
         link = nil
         try writer.close()
         if let failure { throw failure }
+    }
+
+    /// macOS hides the cursor while you type until the mouse moves, and the raw recording films no cursor to show that.
+    /// CGCursorIsDrawnInFramebuffer is the only call that tracked both edges when probed on macOS 27.2 against screenshots, with a
+    /// cursor-off stream running: it reads true exactly while the cursor is hidden. CGCursorIsVisible and the private
+    /// SLSCursorIsVisible turn false on the hide but stay false after the mouse moves. Swift marks it unavailable, but
+    /// CoreGraphics still exports it, so it's looked up by name.
+    nonisolated static let cursorIsDrawnInFramebuffer: (@convention(c) () -> Int32)? = dlopen(
+        "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW
+    )
+    .flatMap { dlsym($0, "CGCursorIsDrawnInFramebuffer") }
+    .map { unsafeBitCast($0, to: (@convention(c) () -> Int32).self) }
+
+    nonisolated static func systemCursorVisible() -> Bool {
+        cursorIsDrawnInFramebuffer.map { $0() == 0 } ?? true
     }
 
     nonisolated static func windowFrame(of id: UInt32) -> CGRect? {
@@ -129,6 +149,13 @@ final class EventRecorder {
         } catch {
             failure = failure ?? error
         }
+    }
+
+    private func logVisibilityChange(at t: Double) {
+        let visible = cursorVisible()
+        guard visible != lastVisible else { return }
+        lastVisible = visible
+        record(.cursorVisible(t: t, visible: visible))
     }
 
     private func record(_ event: CaptureEvent) {
