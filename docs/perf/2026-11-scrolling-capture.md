@@ -387,3 +387,60 @@ harness's PNG dumps included).
 
 Every drop logs an error (`com.joaopcm.lunetta`, category `scrolling-capture`) naming `scrollingBufferedFrames`, the
 limit and the drop count. The stitcher then sees a bigger jump, and `.lostOverlap` if the jump is past the overlap.
+
+## Task 7: perf receipt
+
+Unattended: nobody pressed keys or scrolled. So the real stage was never opened in the app. The idle check compares
+this branch with its base, and the load check runs the feature's parts in a throwaway harness.
+
+### setup
+
+- Mac16,8 (Apple M4 Pro), macOS 27.2.1, Dell S3225QC 3008x1692 pt @2x 120 Hz, the only display
+- normal desktop load. the owner was at the Mac with a video playing in Dia (input column below)
+- method from `docs/perf/2026-11-27.md`: `proc_pid_rusage`, footprint `ri_phys_footprint`, CPU user+system time,
+  wakeups `ri_pkg_idle_wkups + ri_interrupt_wkups`
+
+### idle, branch vs base
+
+Release builds, `Glint Local Dev` signing: branch `12ca953`, base `7f0241b` (the branch's merge base with `main`, so the
+diff is the feature only). Each launched with `open -g`, the other one quit, 3 rounds alternating. w1: footprint at
+60 s, CPU and wakeups over 60–120 s. w2: the same 60 s later (footprint at 180 s, CPU and wakeups over 180–240 s).
+
+| build | window | footprint | CPU | wakeups | input events |
+| --- | --- | --- | --- | --- | --- |
+| base | w1 | 18.3 MB, 18.0 MB, 18.4 MB | 0.000%, 0.000%, 0.000% | 0.00/s, 0.00/s, 0.00/s | 4, 0, 12 |
+| base | w2 | 18.3 MB, 17.8 MB, 18.2 MB | 0.000%, 0.000%, 0.000% | 0.00/s, 0.00/s, 0.00/s | |
+| branch | w1 | 18.1 MB, 18.3 MB, 18.5 MB | 0.000%, 0.002%, 0.000% | 0.00/s, 0.00/s, 0.00/s | 0, 0, 22 |
+| branch | w2 | 18.1 MB, 18.4 MB, 18.2 MB | 0.000%, 0.000%, 0.000% | 0.00/s, 0.00/s, 0.00/s | |
+
+Same as the base and as the 2026-11-27 receipt (18.0–18.3 MB, 0.001%, 0.03/s). Nothing streams or ticks at idle.
+Input events count the whole 240 s of each launch.
+
+### stage up, harness
+
+A throwaway Swift Testing test in `LunettaCaptureTests` (not committed), `swift test -c release -Xswiftc
+-enable-testing`. It does what `CaptureCoordinator.captureScrolling` does after the selection:
+`ScreenCapturer().scrollingFrames(of:displays:)` (1/30 s, depth 3, buffer 8), a detached task running
+`Stitcher(first:tuning: .measured)`, then `append` and `tail(maxRows: 192)` (the stage's 96 pt preview at 2x) per frame.
+At the end, `stop()` and `image()`. The area is 1400x900 pt (2800x1800 px) inset in Safari's window, the same for every
+run. Usage is the harness process's own, over 30 s, with footprint polled every second. Pages are local: 5000 diff-like
+lines, either still or scrolled by `requestAnimationFrame` at 600 pt/s (the Task 4 page).
+
+| run | on top of the area | footprint start → peak | CPU | wakeups | frames in 30 s | stitcher |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline, no stream | | 10.7 MB, 10.6 MB, 10.7 MB | 0.020%, 0.016%, 0.020% | 0.97/s, 1.07/s, 0.97/s | | |
+| scrolling page | Safari, `scroll.html` | 270 → 484 MB | 8.0% | 1.07/s | 245 | 275 tracking, 0 lost; 2800x12650 out, stop+image 43 ms |
+| video playing (5 runs) | Dia, owner's video | 184–367 → 517–1753 MB | 71–106% | 1.03/s | 602–848 | ~all `lostOverlap` |
+| 60 s after stop | | 179 MB, 610 MB, 180 MB | 0.026%, 0.025%, 0.024% | 1.07/s, 1.00/s, 1.00/s | | |
+
+- **Still page: not measured.** In 3 tries, `open -a Safari` didn't keep Safari in front of the owner's Dia window. The
+  harness logs the top window before and after each run (from the second try on), and those still runs had Dia's video on top. The harness
+  stopped there rather than pull Safari over the owner's video again.
+- Scrolling: 8.0% CPU at 8 frames/s. Safari was on top but not the active app, so it likely painted the page less
+  often than 30 fps.
+- The video runs give a worst case for the stage: the content changes in every frame and never scrolls. CPU stays at
+  about one core, and footprint climbs about 2.2 MB per frame, to 1.7 GB in 30 s. It drops when the stream stops (179 MB
+  60 s later), so frames are held until the stage closes. Neither the frame buffer (8 frames, 161 MB) nor the stitched
+  image (2800x1800) accounts for it. Not fixed here.
+- After stop, CPU and wakeups match the no-stream baseline. So the stream and the stitch task are gone. Footprint does
+  not go back to 10 MB: ScreenCaptureKit stays loaded, and malloc keeps pages it has freed. One of 3 runs held 610 MB.
