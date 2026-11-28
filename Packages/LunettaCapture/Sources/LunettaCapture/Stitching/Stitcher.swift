@@ -46,7 +46,7 @@ public struct StitchUpdate: Sendable, Equatable {
 }
 
 public final class Stitcher {
-    private struct Bands {
+    private struct Bands: Equatable {
         var columns: Range<Int>
         var headerRows: Int
     }
@@ -149,11 +149,17 @@ public final class Stitcher {
             rows = MovingRows(frame, bands: bands, stride: tuning.sampleStride)
             match = bestShift(of: rows, against: reference.rows, index: reference.index)
         } else {
-            if isSameView(frame) { return update(.tracking) }
+            let wholeFrameRows = MovingRows(frame, bands: bands, stride: tuning.sampleStride)
+            if isSameView(wholeFrameRows) { return update(.tracking) }
             let candidate = learnBands(reference.frame, frame)
-            let candidateReference = MovingRows(reference.frame, bands: candidate, stride: tuning.sampleStride)
-            let candidateIndex = candidateReference.index()
-            rows = MovingRows(frame, bands: candidate, stride: tuning.sampleStride)
+            let candidateReference: MovingRows, candidateIndex: VoteIndex
+            if candidate == bands {
+                (candidateReference, candidateIndex, rows) = (reference.rows, reference.index, wholeFrameRows)
+            } else {
+                candidateReference = MovingRows(reference.frame, bands: candidate, stride: tuning.sampleStride)
+                candidateIndex = candidateReference.index()
+                rows = MovingRows(frame, bands: candidate, stride: tuning.sampleStride)
+            }
             match = bestShift(of: rows, against: candidateReference, index: candidateIndex)
             guard let match, match.shift != 0 else { return update(match == nil ? .lostOverlap : .tracking) }
             bands = candidate
@@ -188,8 +194,7 @@ public final class Stitcher {
 
     private var height: Int { min(naturalHeight, tuning.maxOutputHeight) }
 
-    private func isSameView(_ frame: Frame) -> Bool {
-        let rows = MovingRows(frame, bands: bands, stride: tuning.sampleStride)
+    private func isSameView(_ rows: MovingRows) -> Bool {
         let (matched, compared) = overlap(at: 0, of: rows, against: reference.rows, ignoringBottom: floatingZone)
         return qualifies(matched: matched, compared: compared)
     }
