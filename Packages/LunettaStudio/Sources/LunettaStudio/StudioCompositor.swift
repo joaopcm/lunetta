@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import LunettaCore
 import Metal
 
 final class StudioInstruction: NSObject, AVVideoCompositionInstructionProtocol, Sendable {
