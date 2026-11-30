@@ -43,8 +43,7 @@ final class RecordingEditing {
     }
 
     func canEdit(_ upload: UploadRecord) -> Bool {
-        guard let id = upload.projectID else { return false }
-        return (try? store.load(id)) != nil
+        upload.projectID.map(store.hasProject) ?? false
     }
 
     func edit(_ upload: UploadRecord, on screen: NSScreen) {

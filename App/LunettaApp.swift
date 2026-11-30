@@ -237,23 +237,33 @@ final class AppState {
     }
 
     func edit(_ upload: UploadRecord) {
-        guard let screen = screenUnderPointer else { return }
+        guard let screen = screenUnderPointer else { return toast.show(Self.noScreenForTheEditor) }
         editing.edit(upload, on: screen)
+    }
+
+    nonisolated static func opensInTheEditor(_ file: URL) -> Bool {
+        UTType(filenameExtension: file.pathExtension)?.conforms(to: .mpeg4Movie) == true
     }
 
     /// Lunetta has no Dock icon, so it isn't active when Finder hands it a file; activating now, while Finder's open
     /// still lends it focus, keeps the editor from opening behind Finder.
     func open(_ files: [URL]) {
-        NSApplication.shared.activate()
-        for file in files {
-            guard UTType(filenameExtension: file.pathExtension)?.conforms(to: .mpeg4Movie) == true else {
-                toast.show("Lunetta opens MP4 recordings only, and \(file.lastPathComponent) isn't one.")
-                continue
+        let videos = files.filter(Self.opensInTheEditor)
+        let rejected = files.filter { !Self.opensInTheEditor($0) }.map(\.lastPathComponent)
+        if !videos.isEmpty {
+            if let screen = screenUnderPointer {
+                NSApplication.shared.activate()
+                for video in videos { editing.edit(file: video, on: screen) }
+            } else {
+                toast.show(Self.noScreenForTheEditor)
             }
-            guard let screen = screenUnderPointer else { return }
-            editing.edit(file: file, on: screen)
+        }
+        if !rejected.isEmpty {
+            toast.show("Lunetta opens MP4 recordings only, so it didn't open \(rejected.formatted(.list(type: .and))).")
         }
     }
+
+    private static let noScreenForTheEditor = "Lunetta found no screen to open the editor on."
 
     private var screenUnderPointer: NSScreen? {
         NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main

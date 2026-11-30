@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+@testable import Lunetta
 
 @Test func hostedInLunettaApp() {
     #expect(Bundle.main.bundleIdentifier == "com.joaopcm.lunetta")
@@ -19,4 +20,13 @@ import Testing
     #expect(movie["LSItemContentTypes"] as? [String] == ["public.mpeg-4"])
     #expect(movie["CFBundleTypeRole"] as? String == "Viewer")
     #expect(movie["LSHandlerRank"] as? String == "Alternate")
+}
+
+@MainActor @Test func openWithTakesMPEG4MoviesOnly() {
+    for name in ["Recording.mp4", "Clip.m4v", "RECORDING.MP4"] {
+        #expect(AppState.opensInTheEditor(URL(filePath: "/tmp/\(name)")), "\(name)")
+    }
+    for name in ["Clip.mov", "Voice.m4a", "Clip.mpeg4", "capture.png", "README"] {
+        #expect(!AppState.opensInTheEditor(URL(filePath: "/tmp/\(name)")), "\(name)")
+    }
 }

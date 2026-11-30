@@ -86,7 +86,10 @@ private let archiveBucket = BucketIdentity(endpoint: URL(string: "https://s3.us-
         return project
     }
 
-    func editing(upload: @escaping @MainActor (URL, UploadedCapture?) async throws -> UploadedCapture) -> RecordingEditing {
+    func editing(
+        upload: @escaping @MainActor (URL, UploadedCapture?) async throws -> UploadedCapture,
+        onProblem: @escaping @MainActor (String) -> Void = { Issue.record("unexpected problem: \($0)") }
+    ) -> RecordingEditing {
         let announcer = UploadAnnouncer(
             history: history,
             copyLink: { [weak self] in self?.copiedLinks.append($0) },
@@ -99,9 +102,7 @@ private let archiveBucket = BucketIdentity(endpoint: URL(string: "https://s3.us-
             pointerLocation: { offScreen },
             reportProblem: { [weak self] in self?.problems.append("\($0): \($1)") }
         )
-        return RecordingEditing(store: store, queue: queue, thumbnail: thumbnail, history: history, settings: settings, onProblem: {
-            Issue.record("unexpected problem: \($0)")
-        })
+        return RecordingEditing(store: store, queue: queue, thumbnail: thumbnail, history: history, settings: settings, onProblem: onProblem)
     }
 
     func uploadingTo(_ bucket: BucketIdentity, key: String) -> @MainActor (URL, UploadedCapture?) async throws -> UploadedCapture {
@@ -390,7 +391,7 @@ private struct RenderCrashed: LocalizedError {
         #expect(studio.history.record(forProject: project.id)?.bucket == archiveBucket)
     }
 
-    @Test func onlyAnUploadWhoseProjectLoadsCanBeEdited() async throws {
+    @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }
         let project = try studio.recording()
@@ -400,5 +401,22 @@ private struct RenderCrashed: LocalizedError {
         #expect(editing.canEdit(UploadRecord(key: "a", link: link, date: Date(), bucket: shotsBucket, projectID: project.id)))
         #expect(!editing.canEdit(UploadRecord(key: "b", link: link, date: Date(), bucket: shotsBucket, projectID: nil)))
         #expect(!editing.canEdit(UploadRecord(key: "c", link: link, date: Date(), bucket: shotsBucket, projectID: UUID())))
+    }
+
+    @Test func editingAnUploadWhoseProjectIsCorruptSaysWhy() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let project = try studio.recording()
+        let projectFile = studio.store.folder(for: project.id).appending(path: "project.json")
+        try Data("not json".utf8).write(to: projectFile)
+        let editing = studio.editing(upload: studio.uploadingTo(shotsBucket, key: "shots/Rec.mp4"), onProblem: { [studio] in studio.problems.append($0) })
+        let link = URL(string: "https://shots.example.com/shots/Rec.mp4")!
+        let upload = UploadRecord(key: "a", link: link, date: Date(), bucket: shotsBucket, projectID: project.id)
+
+        #expect(editing.canEdit(upload))
+        editing.edit(upload, on: try #require(NSScreen.screens.first))
+
+        #expect(studio.problems.count == 1)
+        #expect(studio.problems.first?.hasPrefix("Lunetta couldn't open \(link.absoluteString) in the editor: Can't read \(projectFile.path): ") == true)
     }
 }

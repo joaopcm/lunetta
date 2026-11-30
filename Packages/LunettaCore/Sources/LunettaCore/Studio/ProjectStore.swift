@@ -36,6 +36,10 @@ public struct ProjectStore: Sendable {
         return try RecordingProject.decode(data, file: file.path)
     }
 
+    public func hasProject(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: projectFile(for: id).path)
+    }
+
     public func pendingRenders() -> [RecordingProject] {
         allProjects()
             .filter { $0.renderedAt == nil }
@@ -56,7 +60,7 @@ public struct ProjectStore: Sendable {
         folderIDs()
             .filter { id in
                 if let project = try? load(id) { return (project.renderedAt ?? project.createdAt) < cutoff }
-                return !FileManager.default.fileExists(atPath: projectFile(for: id).path) && modified(folder(for: id), before: cutoff)
+                return !hasProject(id) && modified(folder(for: id), before: cutoff)
             }
             .filter { (try? delete($0)) != nil }
     }
