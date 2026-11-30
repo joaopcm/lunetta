@@ -117,7 +117,10 @@ private final class FailureBox: Sendable {
         set { compressionError.value.withLock { $0 = newValue } }
     }
     var renders = 0
+    var writesVideo = true
     var problems: [String] = []
+    var edits: [URL] = []
+    var editedProjects: [UUID?] = []
     private let renderGate = AsyncStream<Void>.makeStream()
     private let compressionGate = AsyncStream<Void>.makeStream()
     private var queue: RenderQueue!
@@ -137,6 +140,10 @@ private final class FailureBox: Sendable {
                     self.failure = nil
                     throw failure
                 }
+                if writesVideo {
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try Data("rendered".utf8).write(to: file, options: .atomic)
+                }
             },
             compress: { _ in
                 for await _ in compressionGate.stream { break }
@@ -152,7 +159,11 @@ private final class FailureBox: Sendable {
         ThumbnailPresenter(
             settings: settings,
             upload: noUpload,
-            onUploaded: { _ in },
+            onUploaded: { _, _, _, _ in },
+            edit: { [weak self] url, projectID, _ in
+                self?.edits.append(url)
+                self?.editedProjects.append(projectID)
+            },
             autoDismissDelay: autoDismissDelay,
             pointerLocation: { offScreen },
             pasteboard: pasteboard,
@@ -161,7 +172,7 @@ private final class FailureBox: Sendable {
     }
 
     func presenter(upload: @escaping @MainActor (URL, UploadedCapture?) async throws -> UploadedCapture) -> ThumbnailPresenter {
-        ThumbnailPresenter(settings: settings, upload: upload, onUploaded: { _ in }, pointerLocation: { offScreen }, pasteboard: pasteboard)
+        ThumbnailPresenter(settings: settings, upload: upload, onUploaded: { _, _, _, _ in }, pointerLocation: { offScreen }, pasteboard: pasteboard)
     }
 
     func record() throws -> RenderJob {
@@ -319,6 +330,46 @@ private final class FailureBox: Sendable {
     #expect(presenter.count == 0)
 }
 
+@MainActor @Test func editWaitsForTheRender() async throws {
+    let fixture = RenderingCardFixture()
+    defer { fixture.remove() }
+    let presenter = fixture.presenter()
+    let job = try fixture.record()
+    presenter.show(fixture.file, precomputedThumbnail: try fixture.firstFrame(), render: job)
+
+    presenter.perform(.edit, onCardAt: 0)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(fixture.edits.isEmpty)
+
+    fixture.finishRender()
+    await job.finished()
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(fixture.edits == [fixture.file])
+    #expect(fixture.editedProjects == [job.project.id])
+    #expect(presenter.count == 1)
+}
+
+@MainActor @Test func anMP4CardOffersEditAndAScreenshotOrMovieCardDoesnt() throws {
+    let thumbnail = try image(width: 48, height: 32, opaque: CGRect(x: 0, y: 0, width: 48, height: 32))
+    let video = ThumbnailView(url: URL(fileURLWithPath: "/tmp/Recording.mp4"), thumbnail: thumbnail, isVideo: true, fullPixelSize: nil)
+    let screenshot = ThumbnailView(url: URL(fileURLWithPath: "/tmp/capture.png"), thumbnail: thumbnail, isVideo: false, fullPixelSize: nil)
+
+    let compressedMovie = ThumbnailView(url: URL(fileURLWithPath: "/tmp/Copied.mov"), thumbnail: thumbnail, isVideo: true, fullPixelSize: nil)
+
+    #expect(actionLabels(in: video) == ["Copy", "Upload", "Save As…", "Edit"])
+    #expect(actionLabels(in: screenshot) == ["Copy", "Upload", "Save As…", "Annotate", "Pin to Screen"])
+    #expect(actionLabels(in: compressedMovie) == ["Copy", "Upload", "Save As…"], "the editor opens MP4s only, like Open With")
+    #expect(ThumbnailView.Action.edit.readsTheFile)
+}
+
+@MainActor private func actionLabels(in view: NSView) -> [String] {
+    view.subviews.flatMap { subview -> [String] in
+        if let button = subview as? GlassButton, let label = button.accessibilityLabel(), label != "Close" { return [label] }
+        return actionLabels(in: subview)
+    }
+}
+
 @MainActor @Test func retryRenderIsNotAnActionThatReadsTheFile() {
     #expect(!ThumbnailView.Action.retryRender.readsTheFile)
 }
@@ -359,6 +410,23 @@ private final class FailureBox: Sendable {
     #expect(presenter.statusTexts == [nil])
     presenter.perform(.retryRender, onCardAt: 0)
     #expect(fixture.renders == 1)
+}
+
+@MainActor @Test func aLinkFailureAfterTheRenderShowsIt() async throws {
+    let fixture = RenderingCardFixture()
+    defer { fixture.remove() }
+    fixture.writesVideo = false
+    let presenter = fixture.presenter()
+    let job = try fixture.record()
+    presenter.show(fixture.file, precomputedThumbnail: try fixture.firstFrame(), render: job)
+
+    fixture.finishRender()
+    await job.finished()
+    try await Task.sleep(for: .milliseconds(400))
+
+    #expect(job.phase == .done(nil))
+    #expect(fixture.problems == ["Lunetta couldn't link the recording to its project: \(POSIXError(.ENOENT).localizedDescription)"])
+    #expect(presenter.statusTexts == [nil])
 }
 
 @MainActor @Test func tallCardShowsHeightBadge() throws {

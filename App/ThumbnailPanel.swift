@@ -48,6 +48,10 @@ final class ThumbnailPresenter {
 
     private let settings: LunettaSettings
     private var items: [ThumbnailItem] = [] // newest first
+    private var rerendersAwaitingACard: [URL: (job: RenderJob, record: UploadRecord?)] = [:]
+    /// Keyed by the link an upload replaces: a closed card's upload can still be running when a newer save uploads behind
+    /// the same link, and the older bytes must not land last.
+    private var uploadsReplacing: [URL: Task<Void, Never>] = [:]
     private var pinned: [NSPanel] = []
     private var editors: [URL: AnnotationEditor] = [:]
     private var expansion = PileExpansion<NSScreen>()
@@ -60,7 +64,8 @@ final class ThumbnailPresenter {
     private var isRunningModal = false
     private let pointerLocation: @MainActor () -> CGPoint
     private let uploadFile: @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture
-    private let onUploaded: @MainActor (UploadedCapture) -> Void
+    private let onUploaded: @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?, _ resumedEdit: URL?) -> Void
+    private let editRecording: @MainActor (URL, _ projectID: UUID?, NSScreen) -> Void
     private let pasteboard: NSPasteboard
     private let reportProblem: (@MainActor (_ title: String, _ message: String) -> Void)?
     private var observers: [NSObjectProtocol] = []
@@ -72,7 +77,8 @@ final class ThumbnailPresenter {
     init(
         settings: LunettaSettings,
         upload: @escaping @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture,
-        onUploaded: @escaping @MainActor (UploadedCapture) -> Void,
+        onUploaded: @escaping @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?, _ resumedEdit: URL?) -> Void,
+        edit: @escaping @MainActor (URL, _ projectID: UUID?, NSScreen) -> Void = { _, _, _ in },
         autoDismissDelay: Duration = .seconds(6),
         pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
         pasteboard: NSPasteboard = .general,
@@ -83,6 +89,7 @@ final class ThumbnailPresenter {
         self.reportProblem = reportProblem
         uploadFile = upload
         self.onUploaded = onUploaded
+        editRecording = edit
         self.autoDismissDelay = autoDismissDelay
         self.pointerLocation = pointerLocation
         BackgroundCursor.enable()
@@ -126,9 +133,53 @@ final class ThumbnailPresenter {
         show(url, precomputedThumbnail: precomputedThumbnail, pending: .render(render), isCapture: true)
     }
 
+    /// A link already out gets the edit's new bytes. With no card for `url`, one appears now, so the render shows its
+    /// progress and offers Try Again; a save made while that card's first frame loads retargets the same card. False when
+    /// there is no screen to show a card on, so nothing follows the render.
+    @discardableResult
+    func rerender(_ url: URL, job: RenderJob, sharedAs record: UploadRecord?) -> Bool {
+        if let item = items.first(where: { $0.url == url }) {
+            rerender(job, on: item, sharedAs: record)
+            return true
+        }
+        if rerendersAwaitingACard[url] != nil {
+            rerendersAwaitingACard[url] = (job, record)
+            return true
+        }
+        guard let screen = screenUnderPointer else { return false }
+        rerendersAwaitingACard[url] = (job, record)
+        showCard(rerendering: url, on: screen)
+        return true
+    }
+
+    private func showCard(rerendering url: URL, on screen: NSScreen) {
+        Task {
+            let firstFrame = (try? await ThumbnailItem.videoThumbnail(of: url, on: screen)) ?? ThumbnailItem.placeholder
+            guard let (job, record) = rerendersAwaitingACard.removeValue(forKey: url) else { return }
+            show(url, thumbnail: firstFrame, fullPixelSize: nil, on: screen, pending: .rerender(job, sharedAs: record), isCapture: false)
+        }
+    }
+
+    private func rerender(_ job: RenderJob, on item: ThumbnailItem, sharedAs record: UploadRecord?) {
+        if item.uploaded == nil, item.linkFromAnUnknownBucket == nil, let record {
+            if let bucket = record.bucket {
+                item.uploaded = UploadedCapture(key: record.key, link: record.link, bucket: bucket)
+            } else {
+                item.linkFromAnUnknownBucket = record.link
+            }
+        }
+        let stillWaitsOnItsCapture = !item.rendersAnEdit && item.render.map { !$0.phase.isDone } ?? false
+        item.rendersAnEdit = !stillWaitsOnItsCapture
+        item.render = job
+        follow(job, on: item)
+    }
+
+    private var screenUnderPointer: NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(pointerLocation()) } ?? NSScreen.main
+    }
+
     private func show(_ url: URL, precomputedThumbnail: CGImage?, pending: PendingFile?, isCapture: Bool) {
-        let screen = NSScreen.screens.first { $0.frame.contains(pointerLocation()) } ?? NSScreen.main
-        guard let screen else { return }
+        guard let screen = screenUnderPointer else { return }
         if let precomputedThumbnail {
             let scaled = ThumbnailDownsampler.downsample(
                 precomputedThumbnail, maxPixelSize: ThumbnailItem.maxPixelSize(on: screen), keepsWholeFrame: ThumbnailItem.isVideo(url)
@@ -183,6 +234,8 @@ final class ThumbnailPresenter {
         case let .render(job):
             item.render = job
             follow(job, on: item)
+        case let .rerender(job, record):
+            rerender(job, on: item, sharedAs: record)
         case nil:
             guard isCapture, settings.uploadAfterCapture else { break }
             upload(item, closingCard: false)
@@ -209,8 +262,9 @@ final class ThumbnailPresenter {
 
     /// The card follows the render until the file is final, the same way it follows compression. A failed render
     /// stops here and waits for Try Again. The chain keeps the item alive until the job ends, so a card closed mid-render
-    /// still reports a failure and still uploads after capture.
+    /// still reports a failure and still uploads after capture, unless a newer save supersedes it.
     private func follow(_ job: RenderJob, on item: ThumbnailItem) {
+        guard item.render === job else { return }
         switch job.phase {
         case .queued:
             item.status = .working("Rendering")
@@ -230,12 +284,21 @@ final class ThumbnailPresenter {
             } else if item.sawCompression {
                 item.view.showCompressed(result)
             }
-            return releaseWaitingActions(of: item, isCapture: true)
+            if let failure = job.linkFailure {
+                showError("Lunetta couldn't link the recording to its project", message: failure)
+            }
+            if !job.wasSuperseded {
+                if item.rendersAnEdit { showRenderedFrame(on: item) }
+                uploadAgainIfShared(item, resumedAtLaunch: job.resumedAtLaunch)
+            }
+            return releaseWaitingActions(of: item, isCapture: !job.wasSuperseded && !item.rendersAnEdit)
         case let .failed(reason):
             item.status = .failed("Couldn't render")
             item.view.isFileReady = false
             item.actionsWhenFileIsReady = []
             refreshHover()
+            // A render that failed before resumes at every launch; the card says so without an alert each time.
+            guard !job.isRepeatFailure else { return }
             return showError("Lunetta couldn't render the recording", message: reason)
         }
         refreshHover()
@@ -244,6 +307,18 @@ final class ThumbnailPresenter {
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.follow(job, on: item)
+            }
+        }
+    }
+
+    /// An edit's card came up with the frame from before the edit, or none when that file wasn't readable.
+    private func showRenderedFrame(on item: ThumbnailItem) {
+        Task {
+            do {
+                item.view.show(try await ThumbnailItem.videoThumbnail(of: item.url, on: item.screen), fullPixelSize: nil)
+            } catch {
+                Logger(subsystem: "com.joaopcm.lunetta", category: "thumbnail")
+                    .error("no thumbnail for \(item.url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -416,6 +491,8 @@ final class ThumbnailPresenter {
     /// Each card's status capsule text, newest first; nil while it shows none.
     var statusTexts: [String?] { items.map(\.view.statusText) }
 
+    var thumbnailSizes: [CGSize] { items.map(\.view.thumbnailSize) }
+
     func perform(_ action: ThumbnailView.Action, onCardAt index: Int) {
         handle(action, for: items[index])
     }
@@ -471,6 +548,8 @@ final class ThumbnailPresenter {
             expansion.expand(on: item.screen)
         case .open:
             open(item)
+        case .edit:
+            editRecording(item.url, item.render?.project.id, item.screen)
         }
         layout()
     }
@@ -512,18 +591,21 @@ final class ThumbnailPresenter {
         }
     }
 
-    private func upload(_ item: ThumbnailItem, closingCard: Bool) {
+    private func upload(_ item: ThumbnailItem, closingCard: Bool, resumedAtLaunch: Bool = false) {
         guard !item.isUploading else { return }
         item.isUploading = true
         refreshHover()
-        Task {
+        let replacedLink = item.uploaded?.link ?? item.linkFromAnUnknownBucket
+        let earlierUpload = replacedLink.flatMap { uploadsReplacing[$0] }
+        let uploading = Task {
+            await earlierUpload?.value
             do {
                 let uploaded = try await uploadFile(item.url, item.uploaded)
                 item.uploaded = uploaded
                 item.isUploading = false
                 if closingCard { remove(item) }
                 layout()
-                onUploaded(uploaded)
+                onUploaded(uploaded, replacedLink, item.render?.project.id, resumedAtLaunch ? item.url : nil)
                 if item.uploadAgainWhenDone {
                     item.uploadAgainWhenDone = false
                     upload(item, closingCard: false)
@@ -535,16 +617,26 @@ final class ThumbnailPresenter {
             }
             refreshHover()
         }
+        guard let replacedLink else { return }
+        uploadsReplacing[replacedLink] = uploading
+        Task {
+            await uploading.value
+            if uploadsReplacing[replacedLink] == uploading { uploadsReplacing[replacedLink] = nil }
+        }
     }
 
-    /// An uploaded capture's link is already out, so saving annotations puts the new bytes behind that same link.
     func annotationsSaved(to url: URL, _ image: CGImage) {
         guard let item = items.first(where: { $0.url == url }) else { return }
         item.reloadThumbnail(from: image)
+        uploadAgainIfShared(item)
+    }
+
+    /// An uploaded capture's link is already out, so new bytes, from saved annotations or an edit, go up behind that same link.
+    private func uploadAgainIfShared(_ item: ThumbnailItem, resumedAtLaunch: Bool = false) {
         if item.isUploading {
             item.uploadAgainWhenDone = true
-        } else if item.uploaded != nil {
-            upload(item, closingCard: false)
+        } else if item.uploaded != nil || item.linkFromAnUnknownBucket != nil {
+            upload(item, closingCard: false, resumedAtLaunch: resumedAtLaunch)
         }
     }
 
@@ -661,6 +753,7 @@ final class ThumbnailPresenter {
 private enum PendingFile {
     case compression(PendingCompression)
     case render(RenderJob)
+    case rerender(RenderJob, sharedAs: UploadRecord?)
 }
 
 @MainActor
@@ -673,6 +766,8 @@ private final class ThumbnailItem {
     var targetFrame: CGRect?
     var annotations: AnnotationDocument?
     var uploaded: UploadedCapture?
+    /// A history record from before Lunetta kept buckets: its link is out, but the new bytes go up as a new object.
+    var linkFromAnUnknownBucket: URL?
     /// Annotations saved while an upload was running; that upload may have read the file before them.
     var uploadAgainWhenDone = false
     var hasEntered = false
@@ -683,6 +778,7 @@ private final class ThumbnailItem {
         didSet { view.status = status }
     }
     var render: RenderJob?
+    var rendersAnEdit = false
     var sawCompression = false
     /// Pressed while the file was being rendered or compressed; they run on the final file.
     var actionsWhenFileIsReady: [ThumbnailView.Action] = []
@@ -698,6 +794,17 @@ private final class ThumbnailItem {
     static func isVideo(_ url: URL) -> Bool {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
     }
+
+    static let placeholder: CGImage = {
+        let size = CGSize(width: 3, height: ThumbnailPresenter.height(forWidth: 3))
+        let context = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(.black)
+        context.fill(CGRect(origin: .zero, size: size))
+        return context.makeImage()!
+    }()
 
     static func videoThumbnail(of url: URL, on screen: NSScreen) async throws -> CGImage {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
@@ -771,11 +878,11 @@ private final class ThumbnailItem {
 
 final class ThumbnailView: NSView, NSDraggingSource {
     enum Action: Int {
-        case copy, upload, saveAs, annotate, pin, close, expand, open, dropped, retryRender
+        case copy, upload, saveAs, annotate, pin, close, expand, open, dropped, retryRender, edit
 
         var readsTheFile: Bool {
             switch self {
-            case .copy, .upload, .saveAs, .annotate, .pin, .open: true
+            case .copy, .upload, .saveAs, .annotate, .pin, .open, .edit: true
             case .close, .expand, .dropped, .retryRender: false
             }
         }
@@ -917,6 +1024,8 @@ final class ThumbnailView: NSView, NSDraggingSource {
         compressionStatus.isHidden ? nil : compressionLabel.stringValue
     }
 
+    var thumbnailSize: CGSize { thumbnail.size }
+
     /// The spinner crossfades into a checkmark and the result while the pill eases to its new width, then the pill fades.
     func showCompressed(_ result: CompressionResult?) {
         compressionStatus.isHidden = false
@@ -1005,15 +1114,18 @@ final class ThumbnailView: NSView, NSDraggingSource {
         // One capsule, not loose glass buttons: loose ones vanish over busy captures.
         let upload = button("icloud.and.arrow.up", "Upload", .upload)
         uploadButton = upload
-        // The editor and a pinned panel work on still images, so a video card has no Annotate or Pin.
+        // The annotation editor and a pinned panel work on still images, and the recording editor opens what Open With
+        // does, so an MP4 card has Edit instead of Annotate and Pin, and any other video neither.
+        let fileButtons = if isVideo {
+            EditorOpening.opens(url) ? [button("timeline.selection", "Edit", .edit)] : []
+        } else {
+            [button("pencil.tip.crop.circle", "Annotate", .annotate), button("pin", "Pin to Screen", .pin)]
+        }
         let actionButtons = [
             button("doc.on.doc", "Copy", .copy),
             upload,
             button("square.and.arrow.down", "Save As…", .saveAs),
-        ] + (isVideo ? [] : [
-            button("pencil.tip.crop.circle", "Annotate", .annotate),
-            button("pin", "Pin to Screen", .pin),
-        ])
+        ] + fileButtons
         // AppKit shows no tooltip for an inactive app's window, and Lunetta is never active while a card is up (#91).
         for actionButton in actionButtons {
             actionButton.onHoverChange = { [weak self] button, hovered in self?.showActionLabel(for: button, hovered: hovered) }

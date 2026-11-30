@@ -36,6 +36,10 @@ public struct ProjectStore: Sendable {
         return try RecordingProject.decode(data, file: file.path)
     }
 
+    public func hasProject(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: projectFile(for: id).path)
+    }
+
     public func pendingRenders() -> [RecordingProject] {
         allProjects()
             .filter { $0.renderedAt == nil }
@@ -50,13 +54,13 @@ public struct ProjectStore: Sendable {
         try FileManager.default.removeItem(at: folder(for: id))
     }
 
-    /// Unrendered projects count from when they were recorded, so one whose render fails at every launch doesn't stay
-    /// forever. Folders that never got a project, left by a recording that crashed or failed to save, go too.
+    /// Unrendered projects count from when they were last edited, or recorded, so one whose render fails at every launch
+    /// doesn't stay forever. Folders that never got a project, left by a recording that crashed or failed to save, go too.
     public func sweep(olderThan cutoff: Date) -> [UUID] {
         folderIDs()
             .filter { id in
-                if let project = try? load(id) { return (project.renderedAt ?? project.createdAt) < cutoff }
-                return !FileManager.default.fileExists(atPath: projectFile(for: id).path) && modified(folder(for: id), before: cutoff)
+                if let project = try? load(id) { return (project.renderedAt ?? project.editedAt ?? project.createdAt) < cutoff }
+                return !hasProject(id) && modified(folder(for: id), before: cutoff)
             }
             .filter { (try? delete($0)) != nil }
     }

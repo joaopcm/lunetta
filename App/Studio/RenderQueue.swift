@@ -17,18 +17,27 @@ enum RenderPhase: Equatable {
         case .queued, .rendering, .compressing: false
         }
     }
+
+    var isDone: Bool {
+        if case .done = self { true } else { false }
+    }
 }
 
 @MainActor @Observable
 final class RenderJob {
     let project: RecordingProject
+    let resumedAtLaunch: Bool
     private(set) var phase: RenderPhase = .queued
     fileprivate(set) var compressionFailure: String?
+    fileprivate(set) var linkFailure: String?
+    /// A newer save of the same project was waiting when this render finished; that save's job publishes the final file.
+    fileprivate(set) var wasSuperseded = false
     @ObservationIgnored private weak var queue: RenderQueue?
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    fileprivate init(project: RecordingProject, queue: RenderQueue) {
+    fileprivate init(project: RecordingProject, queue: RenderQueue, resumedAtLaunch: Bool) {
         self.project = project
+        self.resumedAtLaunch = resumedAtLaunch
         self.queue = queue
     }
 
@@ -76,6 +85,7 @@ final class RenderQueue {
     private let render: (URL, @escaping @Sendable (Double) -> Void) async throws -> Void
     private let compress: @Sendable (URL) async throws -> CompressionResult?
     private var waiting: [RenderJob] = []
+    private var running: RenderJob?
     private var draining = false
 
     init(
@@ -91,13 +101,21 @@ final class RenderQueue {
     }
 
     func enqueue(_ project: RecordingProject) -> RenderJob {
-        let job = RenderJob(project: project, queue: self)
-        schedule(job)
-        return job
+        enqueue(project, resumedAtLaunch: false)
+    }
+
+    func hasUnfinishedRender(of projectID: UUID) -> Bool {
+        running?.project.id == projectID || waiting.contains { $0.project.id == projectID }
     }
 
     func resumePending() -> [RenderJob] {
-        store.pendingRenders().map(enqueue)
+        store.pendingRenders().map { enqueue($0, resumedAtLaunch: true) }
+    }
+
+    private func enqueue(_ project: RecordingProject, resumedAtLaunch: Bool) -> RenderJob {
+        let job = RenderJob(project: project, queue: self, resumedAtLaunch: resumedAtLaunch)
+        schedule(job)
+        return job
     }
 
     fileprivate func schedule(_ job: RenderJob) {
@@ -110,7 +128,10 @@ final class RenderQueue {
 
     private func drain() async {
         while !waiting.isEmpty {
-            await run(waiting.removeFirst())
+            let job = waiting.removeFirst()
+            running = job
+            await run(job)
+            running = nil
         }
         draining = false
     }
@@ -125,7 +146,7 @@ final class RenderQueue {
             job.move(to: .queued)
             return
         } catch {
-            markFailed(job.project)
+            if !isSuperseded(job) { markFailed(job.project) }
             job.move(to: .failed(error.localizedDescription))
             return
         }
@@ -135,7 +156,7 @@ final class RenderQueue {
         rendered.renderedAt = Date()
         rendered.renderFailedAt = nil
         do {
-            try store.save(rendered)
+            if !isSuperseded(job) { try store.save(rendered) }
         } catch {
             job.move(to: .failed(
                 "Rendered \(file.lastPathComponent), but couldn't mark its project as rendered, so it renders again at next launch: \(error.localizedDescription)"
@@ -143,17 +164,34 @@ final class RenderQueue {
             return
         }
 
-        guard settings.compressAfterCapture else {
-            job.move(to: .done(nil))
-            return
+        var compressed: CompressionResult?
+        if settings.compressAfterCapture {
+            job.move(to: .compressing)
+            do {
+                compressed = try await compress(file)
+            } catch {
+                job.compressionFailure = error.localizedDescription
+            }
         }
-        job.move(to: .compressing)
+        link(job, to: file)
+        job.wasSuperseded = isSuperseded(job)
+        job.move(to: .done(compressed))
+    }
+
+    /// Publishing the render and compressing it each replace the file, which drops its attributes, so the link goes on
+    /// the final file.
+    private func link(_ job: RenderJob, to file: URL) {
         do {
-            job.move(to: .done(try await compress(file)))
+            try ProjectLink.write(job.project.id, to: file)
         } catch {
-            job.compressionFailure = error.localizedDescription
-            job.move(to: .done(nil))
+            job.linkFailure = error.localizedDescription
         }
+    }
+
+    /// A newer save of the same project waits behind this job. Saving this job's copy would undo that save, so the
+    /// waiting job, which renders the newer save, marks the project instead.
+    private func isSuperseded(_ job: RenderJob) -> Bool {
+        waiting.contains { $0.project.id == job.project.id }
     }
 
     /// The mark only decides whether the next launch announces this failure again; if it can't be saved, it announces again.

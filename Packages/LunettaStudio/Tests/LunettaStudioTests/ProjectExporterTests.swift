@@ -19,7 +19,7 @@ private let bt709: [String: String] = [
     AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
 ]
 
-private struct Fixture {
+struct Fixture {
     let root: URL
     var project: RecordingProject
 
@@ -77,7 +77,7 @@ private struct Fixture {
     }
 
     /// The screen's gray as the raw part decodes, which the export should pass through untouched.
-    func screenPixel() async throws -> RGB {
+    fileprivate func screenPixel() async throws -> RGB {
         try await ExportedFrame(folder.appending(path: "part-1.screen.mp4"), at: 1).at(60, 60)
     }
 
@@ -104,20 +104,27 @@ private func writeEvents(_ events: [CaptureEvent], to url: URL) throws {
     try writer.close()
 }
 
-private func writeScreen(to url: URL) async throws {
-    try await writeMovie(to: url, type: .mp4, size: screenSize, color: { _ in RGB(r: 128, g: 128, b: 128) }, withTone: true)
+private func writeScreen(to url: URL, gray: Int = 128) async throws {
+    try await writeMovie(to: url, type: .mp4, size: screenSize, color: { _ in RGB(r: gray, g: gray, b: gray) }, withTone: true)
 }
 
 private func writeCamera(to url: URL, color: (_ frame: Int) -> RGB = { _ in RGB(r: 255, g: 0, b: 0) }) async throws {
     try await writeMovie(to: url, type: .mov, size: PixelSize(width: 160, height: 120), color: color, withTone: false)
 }
 
-private func writeMovie(to url: URL, type: AVFileType, size: PixelSize, color: (_ frame: Int) -> RGB, withTone: Bool) async throws {
-    let frames = Int(fps) * 2
+private func writeMovie(
+    to url: URL,
+    type: AVFileType,
+    size: PixelSize,
+    codec: AVVideoCodecType = .h264,
+    frames: Int = Int(fps) * 2,
+    color: (_ frame: Int) -> RGB,
+    withTone: Bool
+) async throws {
     let sampleRate = 48_000
     let writer = try AVAssetWriter(outputURL: url, fileType: type)
     let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoCodecKey: codec,
         AVVideoWidthKey: size.width,
         AVVideoHeightKey: size.height,
         AVVideoColorPropertiesKey: bt709,
@@ -148,14 +155,10 @@ private func writeMovie(to url: URL, type: AVFileType, size: PixelSize, color: (
         let rowBytes = CVPixelBufferGetBytesPerRow(pixels)
         let base = try #require(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self)
         let fill = color(frame)
+        let bgra = UInt32(fill.b) | UInt32(fill.g) << 8 | UInt32(fill.r) << 16 | 255 << 24
         for y in 0..<size.height {
-            for x in 0..<size.width {
-                let pixel = base + y * rowBytes + x * 4
-                pixel[0] = UInt8(fill.b)
-                pixel[1] = UInt8(fill.g)
-                pixel[2] = UInt8(fill.r)
-                pixel[3] = 255
-            }
+            UnsafeMutableRawPointer(base + y * rowBytes).bindMemory(to: UInt32.self, capacity: size.width)
+                .update(repeating: bgra, count: size.width)
         }
         CVPixelBufferUnlockBaseAddress(pixels, [])
         #expect(adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps)))
@@ -240,182 +243,308 @@ private struct ExportedFrame {
     }
 }
 
-@Test func overTheBudgetNamesTheBudgetTheLimitAndTheAsk() throws {
-    let uhd = PixelSize(width: 3840, height: 2160)
-    let error = #expect(throws: RenderError.self) {
-        try MemoryBudget(limitMB: 100).check(output: uhd, footprintMB: { 150 })
-    }
-    #expect(error == .overMemoryBudget(limitMB: 100, usedMB: 150, output: uhd))
-    let message = try #require(error?.errorDescription)
-    for part in ["render memory budget", "100 MB", "150 MB", "3840x2160", "docs/perf/2026-11-28-render.md"] {
-        #expect(message.contains(part), "\(message)")
-    }
-}
-
-@Test func underTheBudgetPasses() throws {
-    try MemoryBudget(limitMB: 100).check(output: screenSize, footprintMB: { 100 })
-    try MemoryBudget.unlimited.check(output: screenSize)
-}
-
-@Test func anExportHasBothPartsBackToBackAtTheChosenFrameRate() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-
-    try await fixture.render()
-
-    let asset = AVURLAsset(url: fixture.output)
-    let duration = try await asset.load(.duration).seconds
-    #expect(abs(duration - 4) <= 1 / Double(fps) + 0.001, "\(duration)")
-    let videos = try await asset.loadTracks(withMediaType: .video)
-    #expect(videos.count == 1)
-    let rate = try await #require(videos.first).load(.nominalFrameRate)
-    #expect(abs(rate - 30) < 0.01, "\(rate)")
-    #expect(try await asset.loadTracks(withMediaType: .audio).count == 1)
-    #expect(!FileManager.default.fileExists(atPath: fixture.scratch.path))
-}
-
-@Test func progressGoesFromZeroToOne() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    let reported = Mutex<[Double]>([])
-
-    try await fixture.render { value in reported.withLock { $0.append(value) } }
-
-    let values = reported.withLock { $0 }
-    #expect(values.first == 0)
-    #expect(values.last == 1)
-    #expect(values.count > 2)
-    #expect(zip(values, values.dropFirst()).allSatisfy { $0 <= $1 })
-}
-
-@Test func aFailedExportLeavesNothingAtTheOutput() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    try FileManager.default.removeItem(at: fixture.folder.appending(path: "part-2.screen.mp4"))
-
-    await #expect(throws: RenderError.missingMedia(file: "part-2.screen.mp4")) { try await fixture.render() }
-
-    #expect(fixture.leftNothingBehind)
-}
-
-@Test func goingOverTheBudgetMidExportLeavesNothingBehind() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-
-    let error = await #expect(throws: RenderError.self) { try await fixture.render(budget: MemoryBudget(limitMB: 1)) }
-
-    guard case let .overMemoryBudget(limitMB, usedMB, output) = error else {
-        Issue.record("expected overMemoryBudget, got \(String(describing: error))")
-        return
-    }
-    #expect(limitMB == 1)
-    #expect(usedMB > 1)
-    #expect(output == screenSize)
-    #expect(fixture.leftNothingBehind)
-}
-
-@Test func aCancelledExportLeavesNothingBehind() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    let export = Mutex<Task<Void, any Error>?>(nil)
-    let (go, letGo) = AsyncStream.makeStream(of: Void.self)
-
-    let task = Task {
-        for await _ in go { break }
-        try await fixture.render { value in
-            if value > 0 { export.withLock { $0?.cancel() } }
+// Most tests here write movies with AVAssetWriter. Run in parallel, 18 tests stalled startWriting for 120 s, then
+// crashed on a nil pixel buffer pool (measured 2026-11-28); one at a time, all of them finish in about 5 s.
+@Suite(.serialized) struct ProjectExporterTests {
+    @Test func overTheBudgetNamesTheBudgetTheLimitAndTheAsk() throws {
+        let uhd = PixelSize(width: 3840, height: 2160)
+        let error = #expect(throws: RenderError.self) {
+            try MemoryBudget(limitMB: 100).check(output: uhd, footprintMB: { 150 })
+        }
+        #expect(error == .overMemoryBudget(limitMB: 100, usedMB: 150, output: uhd))
+        let message = try #require(error?.errorDescription)
+        for part in ["render memory budget", "100 MB", "150 MB", "3840x2160", "docs/perf/2026-11-28-render.md"] {
+            #expect(message.contains(part), "\(message)")
         }
     }
-    export.withLock { $0 = task }
-    letGo.yield()
 
-    await #expect(throws: RenderError.writerFailed("cancelled")) { try await task.value }
-    #expect(fixture.leftNothingBehind)
-}
-
-@Test func aSecondExportReplacesTheFirst() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    try Data("an older render".utf8).write(to: fixture.output)
-
-    try await fixture.render()
-
-    #expect(try await AVURLAsset(url: fixture.output).load(.duration).seconds > 3.9)
-}
-
-@Test func aFrameFromTheExportShowsTheCursor() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-
-    try await fixture.render()
-
-    // (260, 220) global is (160, 120) in the frame; the 8x8 cursor with a (1, 1) hotspot covers x 159..166, y 113..120.
-    let frame = try await ExportedFrame(fixture.output, at: 1)
-    let screen = try await fixture.screenPixel()
-    #expect(frame.width == 320 && frame.height == 240)
-    #expect(frame.at(162, 116).isCursorBlack, "\(frame.at(162, 116))")
-    #expect(frame.at(162, 140).matches(screen), "\(frame.at(162, 140)) vs \(screen)")
-
-    let secondPart = try await ExportedFrame(fixture.output, at: 3)
-    #expect(secondPart.at(162, 116).isCursorBlack, "\(secondPart.at(162, 116))")
-}
-
-@Test func theCameraStartsWhereItsPartSaysItDid() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-
-    try await fixture.render()
-
-    // The bubble covers x 20..99, y 20..99 in the frame. The camera started 0.5 s into part 1 and part 2 has none.
-    let screen = try await fixture.screenPixel()
-    let before = try await ExportedFrame(fixture.output, at: 0.25)
-    #expect(before.at(60, 60).matches(screen), "\(before.at(60, 60)) vs \(screen)")
-    let during = try await ExportedFrame(fixture.output, at: 1)
-    #expect(during.at(60, 60).isCameraRed, "\(during.at(60, 60))")
-    let partWithoutCamera = try await ExportedFrame(fixture.output, at: 3)
-    #expect(partWithoutCamera.at(60, 60).matches(screen), "\(partWithoutCamera.at(60, 60)) vs \(screen)")
-}
-
-@Test func aCameraThatStartedBeforeItsPartShowsWhereItWasAtThePartsStart() async throws {
-    var fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    try FileManager.default.removeItem(at: fixture.folder.appending(path: "part-1.camera.mov"))
-    try await writeCamera(to: fixture.folder.appending(path: "part-1.camera.mov")) { frame in
-        frame < Int(fps) / 2 ? RGB(r: 0, g: 0, b: 255) : RGB(r: 255, g: 0, b: 0)
+    @Test func underTheBudgetPasses() throws {
+        try MemoryBudget(limitMB: 100).check(output: screenSize, footprintMB: { 100 })
+        try MemoryBudget.unlimited.check(output: screenSize)
     }
-    fixture.project.parts[0].cameraStartHostTime = partStarts[0] - 0.5
 
-    try await fixture.render()
+    @Test func anExportHasBothPartsBackToBackAtTheChosenFrameRate() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
 
-    for seconds in [0.0, 0.25] {
-        let frame = try await ExportedFrame(fixture.output, at: seconds)
-        #expect(frame.at(60, 60).isCameraRed, "\(seconds) s: \(frame.at(60, 60))")
+        try await fixture.render()
+
+        let asset = AVURLAsset(url: fixture.output)
+        let duration = try await asset.load(.duration).seconds
+        #expect(abs(duration - 4) <= 1 / Double(fps) + 0.001, "\(duration)")
+        let videos = try await asset.loadTracks(withMediaType: .video)
+        #expect(videos.count == 1)
+        let rate = try await #require(videos.first).load(.nominalFrameRate)
+        #expect(abs(rate - 30) < 0.01, "\(rate)")
+        #expect(try await asset.loadTracks(withMediaType: .audio).count == 1)
+        #expect(!FileManager.default.fileExists(atPath: fixture.scratch.path))
+    }
+
+    @Test func progressGoesFromZeroToOne() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let reported = Mutex<[Double]>([])
+
+        try await fixture.render { value in reported.withLock { $0.append(value) } }
+
+        let values = reported.withLock { $0 }
+        #expect(values.first == 0)
+        #expect(values.last == 1)
+        #expect(values.count > 2)
+        #expect(zip(values, values.dropFirst()).allSatisfy { $0 <= $1 })
+    }
+
+    @Test func aFailedExportLeavesNothingAtTheOutput() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.folder.appending(path: "part-2.screen.mp4"))
+
+        await #expect(throws: RenderError.missingMedia(file: "part-2.screen.mp4")) { try await fixture.render() }
+
+        #expect(fixture.leftNothingBehind)
+    }
+
+    @Test func goingOverTheBudgetMidExportLeavesNothingBehind() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+
+        let error = await #expect(throws: RenderError.self) { try await fixture.render(budget: MemoryBudget(limitMB: 1)) }
+
+        guard case let .overMemoryBudget(limitMB, usedMB, output) = error else {
+            Issue.record("expected overMemoryBudget, got \(String(describing: error))")
+            return
+        }
+        #expect(limitMB == 1)
+        #expect(usedMB > 1)
+        #expect(output == screenSize)
+        #expect(fixture.leftNothingBehind)
+    }
+
+    @Test func aCancelledExportLeavesNothingBehind() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let export = Mutex<Task<Void, any Error>?>(nil)
+        let (go, letGo) = AsyncStream.makeStream(of: Void.self)
+
+        let task = Task {
+            for await _ in go { break }
+            try await fixture.render { value in
+                if value > 0 { export.withLock { $0?.cancel() } }
+            }
+        }
+        export.withLock { $0 = task }
+        letGo.yield()
+
+        await #expect(throws: RenderError.writerFailed("cancelled")) { try await task.value }
+        #expect(fixture.leftNothingBehind)
+    }
+
+    @Test func aSecondExportReplacesTheFirst() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try Data("an older render".utf8).write(to: fixture.output)
+
+        try await fixture.render()
+
+        #expect(try await AVURLAsset(url: fixture.output).load(.duration).seconds > 3.9)
+    }
+
+    @Test func aFrameFromTheExportShowsTheCursor() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+
+        try await fixture.render()
+
+        // (260, 220) global is (160, 120) in the frame; the 8x8 cursor with a (1, 1) hotspot covers x 159..166, y 113..120.
+        let frame = try await ExportedFrame(fixture.output, at: 1)
+        let screen = try await fixture.screenPixel()
+        #expect(frame.width == 320 && frame.height == 240)
+        #expect(frame.at(162, 116).isCursorBlack, "\(frame.at(162, 116))")
+        #expect(frame.at(162, 140).matches(screen), "\(frame.at(162, 140)) vs \(screen)")
+
+        let secondPart = try await ExportedFrame(fixture.output, at: 3)
+        #expect(secondPart.at(162, 116).isCursorBlack, "\(secondPart.at(162, 116))")
+    }
+
+    @Test func theCameraStartsWhereItsPartSaysItDid() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+
+        try await fixture.render()
+
+        // The bubble covers x 20..99, y 20..99 in the frame. The camera started 0.5 s into part 1 and part 2 has none.
+        let screen = try await fixture.screenPixel()
+        let before = try await ExportedFrame(fixture.output, at: 0.25)
+        #expect(before.at(60, 60).matches(screen), "\(before.at(60, 60)) vs \(screen)")
+        let during = try await ExportedFrame(fixture.output, at: 1)
+        #expect(during.at(60, 60).isCameraRed, "\(during.at(60, 60))")
+        let partWithoutCamera = try await ExportedFrame(fixture.output, at: 3)
+        #expect(partWithoutCamera.at(60, 60).matches(screen), "\(partWithoutCamera.at(60, 60)) vs \(screen)")
+    }
+
+    @Test func aCameraThatStartedBeforeItsPartShowsWhereItWasAtThePartsStart() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.folder.appending(path: "part-1.camera.mov"))
+        try await writeCamera(to: fixture.folder.appending(path: "part-1.camera.mov")) { frame in
+            frame < Int(fps) / 2 ? RGB(r: 0, g: 0, b: 255) : RGB(r: 255, g: 0, b: 0)
+        }
+        fixture.project.parts[0].cameraStartHostTime = partStarts[0] - 0.5
+
+        try await fixture.render()
+
+        for seconds in [0.0, 0.25] {
+            let frame = try await ExportedFrame(fixture.output, at: seconds)
+            #expect(frame.at(60, 60).isCameraRed, "\(seconds) s: \(frame.at(60, 60))")
+        }
+    }
+
+    @Test func aMissingCursorImageFailsNamingIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.folder.appending(path: "cursors/arrow.png"))
+
+        await #expect(throws: RenderError.missingMedia(file: "cursors/arrow.png")) { try await fixture.render() }
+        #expect(fixture.leftNothingBehind)
+    }
+
+    @Test func aMissingCameraClipFailsNamingIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.folder.appending(path: "part-1.camera.mov"))
+
+        await #expect(throws: RenderError.missingMedia(file: "part-1.camera.mov")) { try await fixture.render() }
+    }
+
+    @Test func anUnreadableClickColorFails() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.overlays.clickColorHex = "#+F0000"
+
+        let error = await #expect(throws: RenderError.self) { try await fixture.render() }
+        #expect(error?.errorDescription?.contains("#+F0000") == true)
+    }
+
+    @Test func anExportedTrimLastsAsLongAsTheTrim() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.trim = 1...3
+
+        try await fixture.render()
+
+        let duration = try await AVURLAsset(url: fixture.output).load(.duration).seconds
+        #expect(abs(duration - 2) <= 1 / Double(fps) + 0.001, "\(duration)")
+    }
+
+    @Test func aTrimAcrossAPartBoundaryExportsBothSides() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let secondScreen = fixture.folder.appending(path: "part-2.screen.mp4")
+        try FileManager.default.removeItem(at: secondScreen)
+        try await writeScreen(to: secondScreen, gray: 64)
+        fixture.project.trim = 1.5...2.5
+
+        try await fixture.render()
+
+        let duration = try await AVURLAsset(url: fixture.output).load(.duration).seconds
+        #expect(abs(duration - 1) <= 1 / Double(fps) + 0.001, "\(duration)")
+        let firstGray = try await ExportedFrame(fixture.folder.appending(path: "part-1.screen.mp4"), at: 1).at(250, 200)
+        let secondGray = try await ExportedFrame(secondScreen, at: 1).at(250, 200)
+        let early = try await ExportedFrame(fixture.output, at: 0.25)
+        #expect(early.at(250, 200).matches(firstGray), "0.25 s is 1.75 s into part 1: \(early.at(250, 200)) vs \(firstGray)")
+        #expect(early.at(60, 60).isCameraRed, "part 1's camera runs from 0.5 s, so 1.75 s shows it: \(early.at(60, 60))")
+        let late = try await ExportedFrame(fixture.output, at: 0.75)
+        #expect(late.at(250, 200).matches(secondGray), "0.75 s is 0.25 s into part 2: \(late.at(250, 200)) vs \(secondGray)")
+    }
+
+    @Test func aPreviewSizeFitsTheOutputInsideIt() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.parts[0].screen = "part-1.screen.mov"
+        try await writeMovie(
+            to: fixture.folder.appending(path: fixture.project.parts[0].screen), type: .mov,
+            size: PixelSize(width: 6016, height: 3384), codec: .jpeg, frames: 1,
+            color: { _ in RGB(r: 128, g: 128, b: 128) }, withTone: false
+        )
+
+        let composition = try await ProjectComposition.make(
+            project: fixture.project, folder: fixture.folder, previewSize: PixelSize(width: 1200, height: 800)
+        )
+
+        let why = "6016x3384 caps to 3840x2160, which is 1200x675 at 1200 wide, rounded down to even"
+        let fullSize = try await ProjectComposition.outputSize(project: fixture.project, folder: fixture.folder)
+        #expect(fullSize == PixelSize(width: 3840, height: 2160), "6016x3384 caps to 3840x2160: \(fullSize)")
+        #expect(composition.outputSize == PixelSize(width: 1200, height: 674), "\(why): \(composition.outputSize)")
+        #expect(composition.videoComposition.renderSize == CGSize(width: 1200, height: 674), "\(why)")
+    }
+
+    @Test func theEventLogFollowsTheTrim() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let secondEvents = fixture.folder.appending(path: "part-2.events.jsonl")
+        try FileManager.default.removeItem(at: secondEvents)
+        try writeEvents([
+            .pointer(t: partStarts[1], x: 260, y: 220),
+            .cursor(t: partStarts[1], image: "arrow.png", hotspotX: 1, hotspotY: 1),
+            .bubble(t: partStarts[1], frame: bubble),
+            .click(t: partStarts[1], x: 360, y: 300),
+        ], to: secondEvents)
+        let secondScreen = fixture.folder.appending(path: "part-2.screen.mp4")
+        try FileManager.default.removeItem(at: secondScreen)
+        try await writeScreen(to: secondScreen, gray: 64)
+        fixture.project.trim = 1...3
+
+        try await fixture.render()
+
+        let frame = try await ExportedFrame(fixture.output, at: 1)
+        let ring = frame.at(260, 200)
+        #expect(ring.r > ring.g + 15, "the click 2.0 s into the recording at (360, 300) global rings 1.0 s into the trim at (260, 200): \(ring)")
+        let secondGray = try await ExportedFrame(secondScreen, at: 1).at(250, 200)
+        #expect(frame.at(250, 200).matches(secondGray), "the ring draws over part 2's screen: \(frame.at(250, 200)) vs \(secondGray)")
+    }
+
+    @Test func aTrimEdgeBetweenFramesKeepsInstructionsOnTheTimeline() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.trim = 1.017...2.5
+
+        let composition = try await ProjectComposition.make(project: fixture.project, folder: fixture.folder)
+
+        let ranges = composition.videoComposition.instructions.map(\.timeRange)
+        let segments = composition.timeline.segments
+        #expect(ranges.count == segments.count)
+        var start = 0.0
+        for (range, segment) in zip(ranges, segments) {
+            #expect(abs(range.start.seconds - start) < 1e-6, "\(range.start.seconds) vs \(start)")
+            #expect(abs(range.duration.seconds - segment.duration) < 1e-6, "\(range.duration.seconds) vs \(segment.duration)")
+            start += segment.duration
+        }
+    }
+
+    @Test(arguments: [PixelSize(width: 1, height: 800), PixelSize(width: 2, height: 1000)])
+    func aPreviewTooSmallToHoldAPixelFailsNamingIt(preview: PixelSize) async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+
+        let error = await #expect(throws: RenderError.self) {
+            try await ProjectComposition.make(project: fixture.project, folder: fixture.folder, previewSize: preview)
+        }
+
+        #expect(error == .previewTooSmall(preview: preview, output: screenSize))
+        let message = try #require(error?.errorDescription)
+        #expect(message.contains("\(preview.width)x\(preview.height)") && message.contains("320x240"), "\(message)")
+    }
+
+    @Test func anUntrimmedCompositionCoversTheWholeRecording() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.trim = 1...3
+
+        let composition = try await ProjectComposition.makeUntrimmed(project: fixture.project, folder: fixture.folder, previewSize: nil)
+
+        #expect(abs(composition.timeline.duration - 4) < 1e-6, "\(composition.timeline.duration)")
+        #expect(abs(composition.timeline.untrimmedDuration - 4) < 1e-6, "\(composition.timeline.untrimmedDuration)")
+        #expect(abs(composition.asset.duration.seconds - 4) < 1e-6, "\(composition.asset.duration.seconds)")
+        #expect(composition.outputSize == screenSize)
     }
 }
-
-@Test func aMissingCursorImageFailsNamingIt() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    try FileManager.default.removeItem(at: fixture.folder.appending(path: "cursors/arrow.png"))
-
-    await #expect(throws: RenderError.missingMedia(file: "cursors/arrow.png")) { try await fixture.render() }
-    #expect(fixture.leftNothingBehind)
-}
-
-@Test func aMissingCameraClipFailsNamingIt() async throws {
-    let fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    try FileManager.default.removeItem(at: fixture.folder.appending(path: "part-1.camera.mov"))
-
-    await #expect(throws: RenderError.missingMedia(file: "part-1.camera.mov")) { try await fixture.render() }
-}
-
-@Test func anUnreadableClickColorFails() async throws {
-    var fixture = try await Fixture.make()
-    defer { fixture.remove() }
-    fixture.project.overlays.clickColorHex = "#+F0000"
-
-    let error = await #expect(throws: RenderError.self) { try await fixture.render() }
-    #expect(error?.errorDescription?.contains("#+F0000") == true)
-}
-

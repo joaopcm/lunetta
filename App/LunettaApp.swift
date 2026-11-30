@@ -6,16 +6,26 @@ import SwiftUI
 
 @main
 struct LunettaApp: App {
-    private let state = AppState()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         MenuBarExtra("Lunetta", image: "MenuBarIcon") {
-            MenuContent(state: state)
+            MenuContent(state: delegate.state)
             Button("Quit Lunetta") { NSApplication.shared.terminate(nil) }
         }
         Settings {
-            LazySettingsView(state: state)
+            LazySettingsView(state: delegate.state)
         }
+    }
+}
+
+/// Finder's Open With can launch Lunetta and hand it a file before any scene exists, so the delegate owns the app state.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let state = AppState()
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        state.open(urls)
     }
 }
 
@@ -23,7 +33,13 @@ private struct LazySettingsView: View {
     let state: AppState
 
     var body: some View {
-        SettingsView(settings: state.settings, bucket: state.bucket, history: state.history)
+        SettingsView(
+            settings: state.settings,
+            bucket: state.bucket,
+            history: state.history,
+            canEditUpload: { state.editing.canEdit($0) },
+            editUpload: { state.edit($0) }
+        )
     }
 }
 
@@ -59,8 +75,21 @@ final class AppState {
         )
     )
     private let shutterSound = ShutterSound()
-    private let projects = ProjectStore(root: URL.applicationSupportDirectory.appending(path: "Lunetta/Projects"))
+    private let projects = ProjectStore(root: AppState.projectsFolder())
     private lazy var renders = RenderQueue(store: projects, settings: settings)
+    lazy var editing = RecordingEditing(
+        store: projects,
+        queue: renders,
+        thumbnail: thumbnail,
+        history: history,
+        settings: settings,
+        onProblem: { [unowned self] in toast.show($0) }
+    )
+    private lazy var uploads = UploadAnnouncer(
+        history: history,
+        copyLink: { try NSPasteboard.general.copyText($0) },
+        toast: { [unowned self] in toast.show($0) }
+    )
 
     init() {
         #if DEBUG
@@ -72,16 +101,10 @@ final class AppState {
                 guard let self else { throw UploadError.notConfigured }
                 return try await self.bucket.upload(url, replacing: earlier)
             },
-            onUploaded: { [weak self] uploaded in
-                guard let self else { return }
-                self.history.add(uploaded)
-                do {
-                    try NSPasteboard.general.copyText(uploaded.link.absoluteString)
-                    self.toast.show("Link copied")
-                } catch {
-                    self.toast.show("Uploaded, but the clipboard refused the link: \(error.localizedDescription)")
-                }
-            }
+            onUploaded: { [weak self] uploaded, replacedLink, projectID, resumedEdit in
+                self?.uploads.announce(uploaded, replacingLink: replacedLink, projectID: projectID, resumedEdit: resumedEdit)
+            },
+            edit: { [weak self] url, projectID, screen in self?.editing.edit(card: url, project: projectID, on: screen) }
         )
         clipboardCompressor = ClipboardCompressor(
             settings: settings,
@@ -163,7 +186,7 @@ final class AppState {
 
     private func resumeRenders() {
         _ = projects.sweep(olderThan: Date.now.addingTimeInterval(-Self.renderedProjectsKeptFor))
-        for job in renders.resumePending() {
+        for job in editing.resumePendingRenders() {
             Task { [weak self] in
                 await job.finished()
                 guard !job.isRepeatFailure else { return }
@@ -203,6 +226,44 @@ final class AppState {
         }
         #endif
         return URL.applicationSupportDirectory.appending(path: "Lunetta/upload-history.json")
+    }
+
+    private static func projectsFolder() -> URL {
+        #if DEBUG
+        if let uiTestFolder = ProcessInfo.processInfo.environment["LUNETTA_UI_TEST_PROJECTS"] {
+            return URL(filePath: uiTestFolder)
+        }
+        #endif
+        return URL.applicationSupportDirectory.appending(path: "Lunetta/Projects")
+    }
+
+    func edit(_ upload: UploadRecord) {
+        guard let screen = screenUnderPointer else { return toast.show(Self.noScreenForTheEditor) }
+        editing.edit(upload, on: screen)
+    }
+
+    /// Lunetta has no Dock icon, so it isn't active when Finder hands it a file; activating now, while Finder's open
+    /// still lends it focus, keeps the editor from opening behind Finder.
+    func open(_ files: [URL]) {
+        let videos = files.filter(EditorOpening.opens)
+        let rejected = files.filter { !EditorOpening.opens($0) }.map(\.lastPathComponent)
+        if !videos.isEmpty {
+            if let screen = screenUnderPointer {
+                NSApplication.shared.activate()
+                for video in videos { editing.edit(file: video, on: screen) }
+            } else {
+                toast.show(Self.noScreenForTheEditor)
+            }
+        }
+        if !rejected.isEmpty {
+            toast.show("Lunetta opens MP4 recordings only, so it didn't open \(rejected.formatted(.list(type: .and))).")
+        }
+    }
+
+    private static let noScreenForTheEditor = "Lunetta found no screen to open the editor on."
+
+    private var screenUnderPointer: NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
     }
 
     func capture(_ mode: CaptureMode) {

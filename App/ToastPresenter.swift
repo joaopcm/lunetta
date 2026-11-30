@@ -4,15 +4,24 @@ import AppKit
 final class ToastPresenter {
     private var panel: NSPanel?
     private let label = NSTextField(labelWithString: "")
-    private let visibleFor: Duration
+    private let shortestVisibleFor: Duration
     private let pointerLocation: @MainActor () -> CGPoint
     private var hideTask: Task<Void, Never>?
 
     // "Copied 12 lines" is 3 words, 0.76 s at the 238 wpm adult silent reading rate (Brysbaert 2019, doi:10.1016/j.jml.2019.104047).
-    // 2 s leaves the rest for the eye to travel to the bottom of the screen.
-    init(visibleFor: Duration = .seconds(2), pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) {
-        self.visibleFor = visibleFor
+    // 2 s leaves the rest for the eye to travel to the bottom of the screen. Each word past those 3 adds its reading
+    // time at the same rate, so a 21-word problem stays 6.5 s.
+    init(shortestVisibleFor: Duration = .seconds(2), pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) {
+        self.shortestVisibleFor = shortestVisibleFor
         self.pointerLocation = pointerLocation
+    }
+
+    private static let wordsReadInTheShortest = 3
+    private static let secondsPerWord = 60.0 / 238
+
+    static func visibleDuration(of message: String, shortest: Duration) -> Duration {
+        let words = message.split(whereSeparator: \.isWhitespace).count
+        return shortest + .seconds(Double(max(0, words - wordsReadInTheShortest)) * secondsPerWord)
     }
 
     var visibleMessage: String? {
@@ -21,7 +30,8 @@ final class ToastPresenter {
 
     func show(_ message: String) {
         present(message)
-        hideTask = Task { [weak self, visibleFor] in
+        let visibleFor = Self.visibleDuration(of: message, shortest: shortestVisibleFor)
+        hideTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: visibleFor)
             } catch {

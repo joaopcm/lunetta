@@ -78,7 +78,7 @@ private func makeCapture(
 }
 
 @MainActor @Test func toastShowsTheMessageThenHides() async throws {
-    let toast = ToastPresenter(visibleFor: .milliseconds(300), pointerLocation: { offScreen })
+    let toast = ToastPresenter(shortestVisibleFor: .milliseconds(300), pointerLocation: { offScreen })
     toast.show("Copied 3 lines")
     #expect(toast.visibleMessage == "Copied 3 lines")
     try await Task.sleep(for: .seconds(1))
@@ -86,7 +86,7 @@ private func makeCapture(
 }
 
 @MainActor @Test func toastShownUntilHiddenStaysUpAndHidesOnlyItsOwnMessage() async throws {
-    let toast = ToastPresenter(visibleFor: .milliseconds(300), pointerLocation: { offScreen })
+    let toast = ToastPresenter(shortestVisibleFor: .milliseconds(300), pointerLocation: { offScreen })
     toast.showUntilHidden("Click Allow")
     try await Task.sleep(for: .seconds(1))
     #expect(toast.visibleMessage == "Click Allow")
@@ -98,4 +98,14 @@ private func makeCapture(
     toast.showUntilHidden("Click Allow")
     toast.hide("Click Allow")
     #expect(toast.visibleMessage == nil)
+}
+
+@MainActor @Test func aLongToastStaysUpLongEnoughToReadEveryWord() {
+    let floor = Duration.seconds(2)
+    let problem = "Lunetta couldn't open Recording.mp4 in the editor: Can't read project.json: the data isn't in the correct format, so it stays closed."
+
+    #expect(ToastPresenter.visibleDuration(of: "Copied 12 lines", shortest: floor) == floor)
+    #expect(ToastPresenter.visibleDuration(of: "Copied", shortest: floor) == floor)
+    let seconds = ToastPresenter.visibleDuration(of: problem, shortest: floor) / .seconds(1)
+    #expect(abs(seconds - (2 + 18 * 60 / 238)) < 0.001, "21 words: 18 past the floor's 3, each read at 238 wpm")
 }

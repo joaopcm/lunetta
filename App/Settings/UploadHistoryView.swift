@@ -5,6 +5,8 @@ import SwiftUI
 struct UploadHistoryView: View {
     let history: UploadHistory
     let bucket: BucketAccess
+    let canEdit: @MainActor (UploadRecord) -> Bool
+    let onEdit: @MainActor (UploadRecord) -> Void
     @State private var copyError: String?
 
     var body: some View {
@@ -42,6 +44,10 @@ struct UploadHistoryView: View {
             }
             Spacer()
             Button("Copy") { copy(record) }
+            if canEdit(record) {
+                Button("Edit") { onEdit(record) }
+                    .accessibilityIdentifier(AccessibilityID.editUpload)
+            }
             Button("Delete") {
                 Task { await history.delete(record) { try await bucket.deleteObject($0) } }
             }

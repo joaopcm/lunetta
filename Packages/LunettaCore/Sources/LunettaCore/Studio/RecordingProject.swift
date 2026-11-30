@@ -46,6 +46,11 @@ public struct ProjectOutput: Codable, Equatable, Sendable {
     }
 }
 
+public enum ProjectOrigin: String, Codable, Sendable {
+    case recorded
+    case imported
+}
+
 public enum ProjectError: LocalizedError, Equatable {
     case unsupportedVersion(found: Int, supported: Int, file: String)
     case unreadable(file: String, reason: String)
@@ -61,7 +66,7 @@ public enum ProjectError: LocalizedError, Equatable {
 }
 
 public struct RecordingProject: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
     public var id: UUID
@@ -74,6 +79,9 @@ public struct RecordingProject: Codable, Equatable, Sendable {
     public var output: ProjectOutput
     public var renderedAt: Date?
     public var renderFailedAt: Date?
+    public var editedAt: Date?
+    public var trim: ClosedRange<Double>?
+    public var origin: ProjectOrigin
 
     public init(
         schemaVersion: Int = RecordingProject.currentSchemaVersion,
@@ -86,7 +94,10 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         overlays: ProjectOverlays,
         output: ProjectOutput,
         renderedAt: Date? = nil,
-        renderFailedAt: Date? = nil
+        renderFailedAt: Date? = nil,
+        editedAt: Date? = nil,
+        trim: ClosedRange<Double>? = nil,
+        origin: ProjectOrigin = .recorded
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -99,6 +110,27 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         self.output = output
         self.renderedAt = renderedAt
         self.renderFailedAt = renderFailedAt
+        self.editedAt = editedAt
+        self.trim = trim
+        self.origin = origin
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        id = try container.decode(UUID.self, forKey: .id)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        mode = try container.decode(RecordingMode.self, forKey: .mode)
+        region = try container.decode(CGRect.self, forKey: .region)
+        windowID = try container.decodeIfPresent(UInt32.self, forKey: .windowID)
+        parts = try container.decode([ProjectPart].self, forKey: .parts)
+        overlays = try container.decode(ProjectOverlays.self, forKey: .overlays)
+        output = try container.decode(ProjectOutput.self, forKey: .output)
+        renderedAt = try container.decodeIfPresent(Date.self, forKey: .renderedAt)
+        renderFailedAt = try container.decodeIfPresent(Date.self, forKey: .renderFailedAt)
+        editedAt = try container.decodeIfPresent(Date.self, forKey: .editedAt)
+        trim = try container.decodeIfPresent(ClosedRange<Double>.self, forKey: .trim)
+        origin = try container.decodeIfPresent(ProjectOrigin.self, forKey: .origin) ?? .recorded
     }
 
     public static func decode(_ data: Data, file: String) throws(ProjectError) -> RecordingProject {
@@ -107,10 +139,12 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         decoder.dateDecodingStrategy = .deferredToDate
         do {
             let found = try decoder.decode(VersionProbe.self, from: data).schemaVersion
-            guard found == currentSchemaVersion else {
+            guard (1...currentSchemaVersion).contains(found) else {
                 throw ProjectError.unsupportedVersion(found: found, supported: currentSchemaVersion, file: file)
             }
-            return try decoder.decode(RecordingProject.self, from: data)
+            var project = try decoder.decode(RecordingProject.self, from: data)
+            project.schemaVersion = currentSchemaVersion
+            return project
         } catch let error as ProjectError {
             throw error
         } catch {

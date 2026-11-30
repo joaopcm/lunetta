@@ -20,6 +20,12 @@ public enum VideoCodec: String, CaseIterable, Codable, Sendable {
 
 public enum RecordingFrameRate: Int, CaseIterable, Codable, Sendable {
     case thirty = 30, sixty = 60
+
+    /// nil for 0, what a track with no known rate reports.
+    public static func nearest(to framesPerSecond: Double) -> RecordingFrameRate? {
+        guard framesPerSecond > 0 else { return nil }
+        return allCases.min { abs(Double($0.rawValue) - framesPerSecond) < abs(Double($1.rawValue) - framesPerSecond) }
+    }
 }
 
 @MainActor @Observable

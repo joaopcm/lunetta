@@ -38,13 +38,48 @@ struct RecordingProjectTests {
     }
 
     @Test func aNewerSchemaSaysWhichVersionsAreInvolved() throws {
-        let data = Data(#"{"schemaVersion": 2}"#.utf8)
+        let data = Data(#"{"schemaVersion": 3}"#.utf8)
         let error = try #require(throws: ProjectError.self) {
             try RecordingProject.decode(data, file: "p.json")
         }
-        #expect(error == .unsupportedVersion(found: 2, supported: 1, file: "p.json"))
+        #expect(error == .unsupportedVersion(found: 3, supported: 2, file: "p.json"))
         let description = try #require(error.errorDescription)
-        #expect(description.contains("2") && description.contains("1") && description.contains("p.json"))
+        #expect(description.contains("3") && description.contains("2") && description.contains("p.json"))
+    }
+
+    @Test func aVersion1ProjectLoadsAsVersion2WithNoTrim() throws {
+        var json = try #require(JSONSerialization.jsonObject(with: project().encoded()) as? [String: Any])
+        json["schemaVersion"] = 1
+        json.removeValue(forKey: "origin")
+        json.removeValue(forKey: "trim")
+        let decoded = try RecordingProject.decode(JSONSerialization.data(withJSONObject: json), file: "p.json")
+        #expect(decoded.schemaVersion == 2)
+        #expect(decoded.trim == nil)
+        #expect(decoded.origin == .recorded)
+    }
+
+    @Test func aTrimSurvivesARoundTrip() throws {
+        var trimmed = project()
+        trimmed.trim = 1.5...42.25
+        trimmed.origin = .imported
+        #expect(try RecordingProject.decode(trimmed.encoded(), file: "p.json") == trimmed)
+    }
+
+    @Test func anEditTimeSurvivesARoundTripAndOlderFilesLoadWithoutOne() throws {
+        let project = project()
+        #expect(!String(decoding: try project.encoded(), as: UTF8.self).contains("editedAt"))
+        #expect(try RecordingProject.decode(project.encoded(), file: "p.json").editedAt == nil)
+
+        var edited = project
+        edited.editedAt = Date(timeIntervalSinceReferenceDate: 2000)
+        #expect(try RecordingProject.decode(edited.encoded(), file: "p.json") == edited)
+    }
+
+    @Test func aVersion3ProjectNamesTheVersionItCantRead() throws {
+        let error = try #require(throws: ProjectError.self) {
+            try RecordingProject.decode(Data(#"{"schemaVersion": 3}"#.utf8), file: "p.json")
+        }
+        #expect(error == .unsupportedVersion(found: 3, supported: 2, file: "p.json"))
     }
 
     @Test func garbageIsUnreadableAndNamesTheFile() throws {

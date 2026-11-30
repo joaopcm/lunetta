@@ -1,0 +1,278 @@
+import AppKit
+import AVFoundation
+import AVKit
+import LunettaCore
+
+enum DiscardChoice {
+    case discard, keepEditing
+}
+
+@MainActor
+public final class RecordingEditor: NSObject, NSWindowDelegate {
+    // The share of the visible screen a pinned screenshot opens at (ThumbnailPresenter.pin), so both open alike.
+    private static let shareOfVisibleScreen: CGFloat = 0.6
+    private static let transportHeight: CGFloat = 44
+    private static let timelineHeight: CGFloat = 56
+    private static let minimumWidth: CGFloat = 480
+
+    public private(set) var selection: TrimSelection
+    public var isDirty: Bool { selection != savedSelection }
+
+    let window: EditorWindow
+    let transport = TransportBar()
+    let timeline = TimelineView()
+    var confirmDiscard: @MainActor () -> DiscardChoice = RecordingEditor.askToDiscard
+
+    private var project: RecordingProject
+    private var savedSelection: TrimSelection
+    private let player: AVPlayer
+    private let playerView: AVPlayerView
+    private let onSave: (RecordingProject) -> Bool
+    private let onClose: () -> Void
+    private(set) var playhead: Double
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var isClosed = false
+
+    var isPlaying: Bool { player.rate != 0 }
+    var playerTime: Double { player.currentTime().seconds }
+    var playbackEnd: Double? { player.currentItem?.forwardPlaybackEndTime.seconds }
+
+    public static func open(
+        project: RecordingProject,
+        folder: URL,
+        on screen: NSScreen,
+        onSave: @escaping (RecordingProject) -> Bool,
+        onClose: @escaping () -> Void
+    ) async throws(RenderError) -> RecordingEditor {
+        let output = try await ProjectComposition.outputSize(project: project, folder: folder)
+        let area = previewArea(for: output, scale: screen.backingScaleFactor, visible: screen.visibleFrame)
+        let playerView = AVPlayerView(
+            frame: CGRect(x: 0, y: transportHeight + timelineHeight, width: max(area.width, minimumWidth), height: area.height)
+        )
+        let previewSize = PixelSize(
+            width: Int(playerView.bounds.width * screen.backingScaleFactor),
+            height: Int(playerView.bounds.height * screen.backingScaleFactor)
+        )
+        let composition = try await ProjectComposition.makeUntrimmed(project: project, folder: folder, previewSize: previewSize)
+        return RecordingEditor(project: project, composition: composition, playerView: playerView, onSave: onSave, onClose: onClose)
+    }
+
+    static func previewArea(for output: PixelSize, scale: CGFloat, visible: CGRect) -> CGSize {
+        let size = CGSize(width: CGFloat(output.width) / scale, height: CGFloat(output.height) / scale)
+        let fit = min(visible.width * shareOfVisibleScreen / size.width, visible.height * shareOfVisibleScreen / size.height, 1)
+        return CGSize(width: (size.width * fit).rounded(.down), height: (size.height * fit).rounded(.down))
+    }
+
+    private init(
+        project: RecordingProject,
+        composition: ProjectComposition,
+        playerView: AVPlayerView,
+        onSave: @escaping (RecordingProject) -> Bool,
+        onClose: @escaping () -> Void
+    ) {
+        self.project = project
+        self.playerView = playerView
+        self.onSave = onSave
+        self.onClose = onClose
+        selection = TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim)
+        savedSelection = selection
+        playhead = selection.range.lowerBound
+
+        let item = AVPlayerItem(asset: composition.asset)
+        item.videoComposition = composition.videoComposition
+        item.audioMix = composition.audioMix
+        player = AVPlayer(playerItem: item)
+        playerView.player = player
+        playerView.controlsStyle = .none
+
+        let width = playerView.frame.width
+        transport.frame = CGRect(x: 0, y: Self.timelineHeight, width: width, height: Self.transportHeight)
+        timeline.frame = CGRect(x: 0, y: 0, width: width, height: Self.timelineHeight)
+        window = EditorWindow(contentSize: CGSize(width: width, height: playerView.frame.maxY))
+        window.title = project.output.file.lastPathComponent
+        window.contentView?.addSubview(playerView)
+        window.contentView?.addSubview(transport)
+        window.contentView?.addSubview(timeline)
+        super.init()
+
+        window.delegate = self
+        window.onPlayPause = { [weak self] in self?.togglePlayback() }
+        window.onSave = { [weak self] in self?.save() }
+        window.onCancel = { [weak self] in self?.cancel() }
+        transport.onPlayPause = { [weak self] in self?.togglePlayback() }
+        transport.onSave = { [weak self] in self?.save() }
+        transport.onCancel = { [weak self] in self?.cancel() }
+        timeline.onMoveStart = { [weak self] in self?.moveStart(to: $0) }
+        timeline.onMoveEnd = { [weak self] in self?.moveEnd(to: $0) }
+        timeline.onScrub = { [weak self] in self?.scrub(to: $0) }
+
+        item.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
+        let frame = CMTime(value: 1, timescale: CMTimeScale(project.output.frameRate.rawValue))
+        timeObserver = player.addPeriodicTimeObserver(forInterval: frame, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.playerMoved(to: time.seconds) }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.playedToTheEndHandle() }
+        }
+        seek(to: playhead)
+        refresh()
+    }
+
+    public func show(on screen: NSScreen) {
+        let visible = screen.visibleFrame
+        window.setFrameOrigin(CGPoint(x: visible.midX - window.frame.width / 2, y: visible.midY - window.frame.height / 2))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    public func save() {
+        guard isDirty else { return close() }
+        player.pause()
+        project.trim = selection.projectTrim
+        refresh()
+        guard onSave(project) else { return }
+        savedSelection = selection
+    }
+
+    public func close() {
+        window.close()
+        finish()
+    }
+
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        mayClose()
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        finish()
+    }
+
+    private static func askToDiscard() -> DiscardChoice {
+        let alert = NSAlert()
+        alert.messageText = "Discard your trim?"
+        alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+        alert.addButton(withTitle: "Keep Editing")
+        return alert.runModal() == .alertFirstButtonReturn ? .discard : .keepEditing
+    }
+
+    private static func time(_ seconds: Double) -> CMTime {
+        CMTime(seconds: seconds, preferredTimescale: ProjectComposition.nanoseconds)
+    }
+
+    private func mayClose() -> Bool {
+        !isDirty || confirmDiscard() == .discard
+    }
+
+    private func cancel() {
+        if mayClose() { close() }
+    }
+
+    private func finish() {
+        guard !isClosed else { return }
+        isClosed = true
+        player.pause()
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        playerView.player = nil
+        onClose()
+    }
+
+    private func togglePlayback() {
+        if isPlaying {
+            player.pause()
+            playhead = selection.clampPlayhead(playerTime)
+        } else {
+            if selection.range.upperBound - playhead < selection.minimumLength {
+                playhead = selection.range.lowerBound
+                seek(to: playhead)
+            }
+            player.play()
+        }
+        refresh()
+    }
+
+    private func moveStart(to time: Double) {
+        selection.moveStart(to: time)
+        pauseAndSeek(to: selection.range.lowerBound)
+    }
+
+    private func moveEnd(to time: Double) {
+        selection.moveEnd(to: time)
+        player.currentItem?.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
+        pauseAndSeek(to: selection.range.upperBound)
+    }
+
+    private func scrub(to time: Double) {
+        pauseAndSeek(to: selection.clampPlayhead(time))
+    }
+
+    private func pauseAndSeek(to time: Double) {
+        player.pause()
+        playhead = time
+        seek(to: time)
+        refresh()
+    }
+
+    private func seek(to time: Double) {
+        player.seek(to: Self.time(time), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    private func playerMoved(to time: Double) {
+        guard isPlaying else { return refresh() }
+        playhead = selection.clampPlayhead(time)
+        refresh()
+    }
+
+    private func playedToTheEndHandle() {
+        playhead = selection.range.upperBound
+        refresh()
+    }
+
+    private func refresh() {
+        let range = selection.range
+        timeline.update(duration: selection.duration, range: range, playhead: playhead)
+        transport.update(isPlaying: isPlaying, elapsed: playhead - range.lowerBound, total: range.upperBound - range.lowerBound)
+    }
+}
+
+final class EditorWindow: NSWindow {
+    private static let space: UInt16 = 49
+    private static let escape: UInt16 = 53
+
+    var onPlayPause: () -> Void = {}
+    var onSave: () -> Void = {}
+    var onCancel: () -> Void = {}
+
+    init(contentSize: CGSize) {
+        super.init(contentRect: CGRect(origin: .zero, size: contentSize), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else {
+            return super.sendEvent(event)
+        }
+        switch event.keyCode {
+        case Self.space: if !event.isARepeat { onPlayPause() }
+        case Self.escape: onCancel()
+        default: super.sendEvent(event)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch event.charactersIgnoringModifiers {
+        case "s": onSave()
+        case "w": onCancel()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}

@@ -8,6 +8,7 @@ enum AccessibilityID {
     static let uploadHistoryLink = "lunetta.uploadHistoryLink"
     static let uploadHistoryError = "lunetta.uploadHistoryError"
     static let deleteUpload = "lunetta.deleteUpload"
+    static let editUpload = "lunetta.editUpload"
     static let uploadProgress = "lunetta.uploadProgress"
     static let compressionStatus = "lunetta.compressionStatus"
     static let renderRetry = "lunetta.renderRetry"

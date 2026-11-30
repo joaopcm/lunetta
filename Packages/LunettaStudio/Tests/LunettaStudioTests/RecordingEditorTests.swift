@@ -1,0 +1,346 @@
+import AppKit
+import LunettaCore
+import Testing
+@testable import LunettaStudio
+
+@MainActor
+private final class Calls {
+    var saved: [RecordingProject] = []
+    var closes = 0
+    var discardQuestions = 0
+    var saveSucceeds = true
+}
+
+// Each test writes a synthetic project with AVAssetWriter, which stalls when many run at once (see ProjectExporterTests).
+@MainActor @Suite(.serialized) struct RecordingEditorTests {
+    private let screen = NSScreen.main ?? NSScreen.screens[0]
+
+    private func open(_ fixture: Fixture, _ calls: Calls) async throws(RenderError) -> RecordingEditor {
+        try await RecordingEditor.open(
+            project: fixture.project, folder: fixture.folder, on: screen,
+            onSave: {
+                calls.saved.append($0)
+                return calls.saveSucceeds
+            },
+            onClose: { calls.closes += 1 }
+        )
+    }
+
+    private func key(
+        _ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false, in window: NSWindow
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: keyCode
+        ))
+    }
+
+    private func mouse(_ type: NSEvent.EventType, atX x: CGFloat, on timeline: TimelineView) throws -> NSEvent {
+        let window = try #require(timeline.window)
+        return try #require(NSEvent.mouseEvent(
+            with: type, location: timeline.convert(CGPoint(x: x, y: timeline.bounds.midY), to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+    }
+
+    private func drag(_ timeline: TimelineView, fromX start: CGFloat, toX end: CGFloat) throws {
+        timeline.mouseDown(with: try mouse(.leftMouseDown, atX: start, on: timeline))
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, atX: end, on: timeline))
+        timeline.mouseUp(with: try mouse(.leftMouseUp, atX: end, on: timeline))
+    }
+
+    // Real playback of a sub-second stretch; 10 s is far past it, so only a stuck player reaches the deadline.
+    private func wait(until done: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !done(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    @Test func openingShowsTheWholeRecordingAndNoTrim() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        #expect(editor.selection.range == 0...4)
+        #expect(!editor.isDirty)
+    }
+
+    @Test func movingAHandleMakesTheEditorDirtyAndSaveHandsBackTheTrim() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+
+        editor.timeline.onMoveStart(1)
+        #expect(editor.isDirty)
+        editor.save()
+
+        #expect(calls.saved.map(\.trim) == [1...4])
+        #expect(calls.closes == 0, "the caller closes the window once the save is under way")
+        #expect(!editor.isDirty)
+    }
+
+    @Test func aSaveThatFailsKeepsTheTrimUnsavedSoClosingStillAsks() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        calls.saveSucceeds = false
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+        editor.confirmDiscard = {
+            calls.discardQuestions += 1
+            return .keepEditing
+        }
+
+        editor.timeline.onMoveStart(1)
+        editor.save()
+        editor.window.sendEvent(try key("\u{1b}", keyCode: 53, in: editor.window))
+
+        #expect(calls.saved.map(\.trim) == [1...4])
+        #expect(editor.isDirty)
+        #expect(calls.discardQuestions == 1)
+        #expect(calls.closes == 0)
+    }
+
+    @Test func aSavedTrimReopensAtItsHandles() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.trim = 1...3
+
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        #expect(editor.selection.range == 1...3)
+        #expect(!editor.isDirty)
+    }
+
+    @Test func aProjectMissingItsMediaRefusesToOpenAndNamesTheFile() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.folder.appending(path: "part-1.screen.mp4"))
+
+        await #expect(throws: RenderError.missingMedia(file: "part-1.screen.mp4")) {
+            _ = try await open(fixture, Calls())
+        }
+    }
+
+    @Test func savingWithNoChangesJustCloses() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+
+        editor.save()
+
+        #expect(calls.saved.isEmpty)
+        #expect(calls.closes == 1)
+    }
+
+    @Test func handlesDraggedToOrPastTheEndsLandExactlyOnThemAndLeaveNoTrim() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let timeline = editor.timeline
+
+        timeline.onMoveStart(1)
+        timeline.onMoveEnd(3)
+        timeline.onMoveStart(timeline.time(atX: timeline.bounds.minX - 40))
+        timeline.onMoveEnd(timeline.time(atX: timeline.bounds.maxX))
+
+        #expect(editor.selection.range == 0...4)
+        #expect(editor.selection.projectTrim == nil)
+        #expect(!editor.isDirty)
+    }
+
+    @Test func cancellingADirtyTrimAsksFirstAndKeepEditingKeepsTheWindow() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+        var answer = DiscardChoice.keepEditing
+        editor.confirmDiscard = {
+            calls.discardQuestions += 1
+            return answer
+        }
+        editor.timeline.onMoveEnd(2)
+
+        editor.window.sendEvent(try key("\u{1b}", keyCode: 53, in: editor.window))
+        #expect(calls.discardQuestions == 1)
+        #expect(calls.closes == 0)
+        #expect(editor.selection.range == 0...2)
+
+        answer = .discard
+        #expect(editor.window.performKeyEquivalent(with: try key("w", keyCode: 13, modifiers: .command, in: editor.window)))
+        #expect(calls.discardQuestions == 2)
+        #expect(calls.closes == 1)
+        #expect(calls.saved.isEmpty)
+    }
+
+    @Test func cancellingAnUntouchedEditorClosesWithoutAsking() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+        editor.confirmDiscard = {
+            calls.discardQuestions += 1
+            return .keepEditing
+        }
+
+        editor.window.sendEvent(try key("\u{1b}", keyCode: 53, in: editor.window))
+
+        #expect(calls.discardQuestions == 0)
+        #expect(calls.closes == 1)
+    }
+
+    @Test func spacePlaysAndPausesAndCommandSSaves() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+        let space = try key(" ", keyCode: 49, in: editor.window)
+
+        editor.window.sendEvent(space)
+        #expect(editor.isPlaying)
+        editor.window.sendEvent(space)
+        #expect(!editor.isPlaying)
+
+        editor.timeline.onMoveEnd(3)
+        #expect(editor.window.performKeyEquivalent(with: try key("s", keyCode: 1, modifiers: .command, in: editor.window)))
+        #expect(calls.saved.map(\.trim) == [0...3])
+    }
+
+    @Test func theTimeLabelShowsOutputTimeInsideTheTrim() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.timeline.onMoveStart(1)
+        editor.timeline.onScrub(3.5)
+        #expect(editor.transport.timeText == "00:02 / 00:03")
+
+        editor.timeline.onScrub(0.5)
+        #expect(editor.transport.timeText == "00:00 / 00:03", "a scrub before the start handle stops at it")
+    }
+
+    @Test func holdingSpaceDoesNotToggleOnEveryRepeat() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+        editor.window.sendEvent(try key(" ", keyCode: 49, isARepeat: true, in: editor.window))
+
+        #expect(editor.isPlaying)
+    }
+
+    @Test func playbackEndsAtTheEndHandle() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        #expect(editor.playbackEnd == 4)
+
+        editor.timeline.onMoveEnd(3)
+        #expect(editor.playbackEnd == 3)
+        editor.timeline.onMoveEnd(3.5)
+        #expect(editor.playbackEnd == 3.5)
+    }
+
+    @Test func playingFromTheEndHandleStartsAgainFromTheStartHandle() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.timeline.onMoveStart(1)
+        editor.timeline.onMoveEnd(3)
+        #expect(editor.playhead == 3)
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+
+        #expect(editor.isPlaying)
+        #expect(editor.playhead == 1)
+    }
+
+    @Test func playbackStopsAtTheEndHandleAndParksThePlayheadOnIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.timeline.onMoveEnd(0.5)
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+        try await wait { !editor.isPlaying && editor.playhead == 0.5 }
+
+        #expect(!editor.isPlaying)
+        #expect(editor.playhead == 0.5)
+        #expect(editor.transport.timeText == "00:00 / 00:00")
+    }
+
+    @Test func pausingLeavesThePlayheadWhereThePlayerStopped() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let space = try key(" ", keyCode: 49, in: editor.window)
+
+        editor.window.sendEvent(space)
+        try await wait { editor.playerTime > 0.3 }
+        editor.window.sendEvent(space)
+
+        #expect(!editor.isPlaying)
+        #expect(editor.playhead == editor.selection.clampPlayhead(editor.playerTime))
+    }
+
+    @Test func aHandleGrabbedOffCentreMovesByTheDragNotToTheCursor() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let timeline = editor.timeline
+        timeline.onMoveStart(1)
+        timeline.onMoveEnd(3)
+        let grab = timeline.x(at: 1) - 6
+
+        try drag(timeline, fromX: grab, toX: grab)
+        #expect(editor.selection.range == 1...3)
+
+        try drag(timeline, fromX: grab, toX: grab + timeline.x(at: 2) - timeline.x(at: 1))
+        #expect(abs(editor.selection.range.lowerBound - 2) < 1e-9, "\(editor.selection.range)")
+    }
+
+    @Test func releasingAHandleJustInsideATrackEndLandsExactlyOnIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let timeline = editor.timeline
+        timeline.onMoveStart(1)
+        timeline.onMoveEnd(3)
+
+        try drag(timeline, fromX: timeline.x(at: 1) - 4, toX: timeline.x(at: 0) - 4 + 3)
+        try drag(timeline, fromX: timeline.x(at: 3) + 4, toX: timeline.x(at: 4) + 4 - 3)
+
+        #expect(editor.selection.range == 0...4)
+        #expect(!editor.isDirty)
+        #expect(timeline.time(atX: timeline.x(at: 0) + 3) == 0)
+        #expect(timeline.time(atX: timeline.x(at: 4) - 3) == 4)
+        #expect(timeline.time(atX: timeline.x(at: 0) + 8) > 0)
+    }
+
+    @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {
+        let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
+
+        let area = RecordingEditor.previewArea(for: PixelSize(width: 3840, height: 2160), scale: 2, visible: macBookAir)
+
+        #expect(area == CGSize(width: 907, height: 510), "1920x1080 pt fitted to 0.6 of 1512 wide is 907.2x510.3")
+        #expect(RecordingEditor.previewArea(for: PixelSize(width: 320, height: 240), scale: 2, visible: macBookAir) == CGSize(width: 160, height: 120))
+    }
+}
