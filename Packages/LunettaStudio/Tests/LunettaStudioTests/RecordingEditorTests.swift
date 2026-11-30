@@ -637,8 +637,11 @@ private final class Calls {
         editor.window.sendEvent(space)
         try await wait { editor.playerTime > 0.3 }
         editor.window.sendEvent(space)
+        let pausedAt = editor.playhead
+        try await wait { editor.playerTime == pausedAt }
 
         #expect(!editor.isPlaying)
+        #expect(editor.playhead == pausedAt)
         #expect(editor.playhead == editor.selection.clampPlayhead(editor.playerTime))
     }
 

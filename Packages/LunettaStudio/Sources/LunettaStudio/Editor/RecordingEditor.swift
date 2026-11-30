@@ -347,6 +347,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         if isPlaying {
             player.pause()
             playhead = selection.clampPlayhead(playerTime)
+            // On CI runners the clock ran on for 0.15–0.37 ms after pause(), leaving the player past the playhead.
+            seek(to: playhead)
         } else {
             if selection.range.upperBound - playhead < selection.minimumLength {
                 playhead = selection.range.lowerBound
