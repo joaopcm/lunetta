@@ -70,6 +70,22 @@ struct CaptureEventLogTests {
         #expect(found.map(\.point) == [CGPoint(x: 2, y: 2), CGPoint(x: 3, y: 3)])
     }
 
+    @Test func cursorHidesAreTheMomentsVisibilityTurnsOff() {
+        let log = CaptureEventLog([
+            .cursorVisible(t: 1, visible: false),
+            .cursorVisible(t: 2, visible: false),
+            .cursorVisible(t: 5, visible: true),
+            .cursorVisible(t: 6, visible: false),
+            .cursorVisible(t: 12, visible: false),
+        ])
+        #expect(log.cursorHides(in: 0...10) == [1, 6])
+    }
+
+    @Test func keyTimesInARangeAreInclusive() {
+        let log = CaptureEventLog([.key(t: 1, label: "a"), .key(t: 3, label: "b"), .key(t: 4, label: "c")])
+        #expect(log.keyTimes(in: 1...3) == [1, 3])
+    }
+
     @Test func theCursorIsVisibleUntilALogSaysOtherwise() {
         let log = CaptureEventLog([
             .cursorVisible(t: 3, visible: true),

@@ -65,6 +65,11 @@ public struct ProjectTimeline: Sendable {
         return (lastPart, lastPartDuration, screenStarts[lastPart] + lastPartDuration)
     }
 
+    public func hostTime(part: Int, partTime: Double) -> Double {
+        precondition(screenStarts.indices.contains(part), "hostTime needs a part in 0..<\(screenStarts.count), got \(part).")
+        return screenStarts[part] + partTime
+    }
+
     public func untrimmedTime(part: Int, partTime: Double) -> Double {
         precondition(partOffsets.indices.contains(part), "untrimmedTime needs a part in 0..<\(partOffsets.count), got \(part).")
         return partOffsets[part] + partTime
