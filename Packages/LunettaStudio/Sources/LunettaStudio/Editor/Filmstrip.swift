@@ -14,8 +14,12 @@ enum FilmstripLayout {
 final class Filmstrip {
     private nonisolated static let log = Logger(subsystem: "com.joaopcm.lunetta", category: "filmstrip")
 
+    // Fewest within 10% of the fastest of 1-8 generators on a 5112x2466 60 fps recording, M4 Pro: 27 frames 1.44 s, 45 frames 2.02 s.
+    static let parallelism = 4
+
     private let asset: AVAsset
-    private var generator: AVAssetImageGenerator?
+    private let parallelism: Int
+    private(set) var generators: [AVAssetImageGenerator] = []
     private var generation = 0
     private var cache: [(time: Double, image: CGImage)] = []
     private var cachedSize: CGSize = .zero
@@ -25,8 +29,9 @@ final class Filmstrip {
 
     var isGenerating: Bool { pending > 0 }
 
-    init(asset: AVAsset) {
+    init(asset: AVAsset, parallelism: Int = Filmstrip.parallelism) {
         self.asset = asset
+        self.parallelism = parallelism
     }
 
     func refresh(slots: [ClosedRange<Double>], maximumSize: CGSize, deliver: @escaping @MainActor ([CGImage?]) -> Void) {
@@ -45,16 +50,18 @@ final class Filmstrip {
         guard let first = slots.first, !missing.isEmpty else { return }
         let current = generation
         pending = missing.count
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = maximumSize
         let tolerance = Self.time((first.upperBound - first.lowerBound) / 2)
-        generator.requestedTimeToleranceBefore = tolerance
-        generator.requestedTimeToleranceAfter = tolerance
-        self.generator = generator
-        for index in missing {
+        generators = (0..<min(parallelism, missing.count)).map { _ in
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = maximumSize
+            generator.requestedTimeToleranceBefore = tolerance
+            generator.requestedTimeToleranceAfter = tolerance
+            return generator
+        }
+        for (order, index) in missing.enumerated() {
             let requested = Self.middle(of: slots[index])
-            generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: Self.time(requested))]) { [weak self] _, image, actual, result, error in
+            generators[order % generators.count].generateCGImagesAsynchronously(forTimes: [NSValue(time: Self.time(requested))]) { [weak self] _, image, actual, result, error in
                 let failure = result == .succeeded ? nil : error?.localizedDescription ?? "no image"
                 Task { @MainActor in
                     self?.received(image, at: index, actual: actual.seconds, of: current, failure: failure, requested: requested)
@@ -66,8 +73,8 @@ final class Filmstrip {
     func cancel() {
         generation += 1
         pending = 0
-        generator?.cancelAllCGImageGeneration()
-        generator = nil
+        for generator in generators { generator.cancelAllCGImageGeneration() }
+        generators = []
     }
 
     private func received(_ image: CGImage?, at index: Int, actual: Double, of generation: Int, failure: String?, requested: Double) {
@@ -80,7 +87,7 @@ final class Filmstrip {
             Self.log.error("No filmstrip frame at \(requested, privacy: .public) s: \(failure ?? "no image", privacy: .public)")
         }
         pending -= 1
-        if pending == 0 { generator = nil }
+        if pending == 0 { generators = [] }
         deliver(images)
     }
 

@@ -31,9 +31,16 @@ import Testing
 @MainActor @Suite(.serialized) struct FilmstripTests {
     private static let size = CGSize(width: 80, height: 60)
 
-    private func filmstrip(_ fixture: Fixture) async throws -> Filmstrip {
+    private static let eighths = (0..<8).map { Double($0) * 0.5...Double($0 + 1) * 0.5 }
+
+    private func filmstrip(_ fixture: Fixture, parallelism: Int = Filmstrip.parallelism) async throws -> Filmstrip {
         let composition = try await ProjectComposition.makeUntrimmed(project: fixture.project, folder: fixture.folder, previewSize: nil)
-        return Filmstrip(asset: composition.screenOnly)
+        return Filmstrip(asset: composition.screenOnly, parallelism: parallelism)
+    }
+
+    private func settle(_ filmstrip: Filmstrip) async throws {
+        while filmstrip.isGenerating { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(300))
     }
 
     private func generate(_ filmstrip: Filmstrip, _ slots: [ClosedRange<Double>]) async throws -> [[CGImage?]] {
@@ -106,8 +113,7 @@ import Testing
         #expect(!filmstrip.isGenerating, "every slot already has a frame")
         #expect(delivered.map { $0.allSatisfy { $0 != nil } } == [true])
 
-        let eighths = (0..<8).map { Double($0) * 0.5...Double($0 + 1) * 0.5 }
-        filmstrip.refresh(slots: eighths, maximumSize: Self.size) { delivered.append($0) }
+        filmstrip.refresh(slots: Self.eighths, maximumSize: Self.size) { delivered.append($0) }
         #expect(delivered.last?.count == 8)
         #expect(delivered.last?.allSatisfy { $0 != nil } == true, "the nearest cached frame stands in until its own arrives")
         #expect(filmstrip.pending < 8, "slots holding a cached frame from their own span aren't asked for again")
@@ -123,10 +129,62 @@ import Testing
 
         filmstrip.refresh(slots: [0...1, 1...2, 2...3, 3...4], maximumSize: Self.size) { stale.append($0.count) }
         filmstrip.refresh(slots: [1.5...2.5], maximumSize: Self.size) { current.append($0.count) }
-        while filmstrip.isGenerating { try await Task.sleep(for: .milliseconds(10)) }
-        try await Task.sleep(for: .milliseconds(300))
+        try await settle(filmstrip)
 
         #expect(stale == [4], "only the immediate fill, before the newer refresh")
         #expect(current == [1, 1])
+    }
+
+    @Test func parallelGeneratorsFillEverySlotExactlyOnce() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let filmstrip = try await filmstrip(fixture, parallelism: 3)
+        var delivered: [[CGImage?]] = []
+
+        filmstrip.refresh(slots: Self.eighths, maximumSize: Self.size) { delivered.append($0) }
+        #expect(filmstrip.generators.count == 3)
+        try await settle(filmstrip)
+
+        let filled = zip(delivered, delivered.dropFirst()).map { before, after in
+            after.indices.filter { before[$0] !== after[$0] }
+        }
+        #expect(filled.allSatisfy { $0.count == 1 }, "each delivery fills one slot: \(filled)")
+        #expect(filled.flatMap { $0 }.sorted() == Array(0..<8))
+        #expect(delivered.last?.allSatisfy { $0 != nil } == true)
+        #expect(filmstrip.generators.isEmpty)
+    }
+
+    @Test func aNewerStripCancelsEveryGeneratorOfTheOlderOne() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let filmstrip = try await filmstrip(fixture, parallelism: 3)
+        var stale: [Int] = []
+        var current: [Int] = []
+
+        filmstrip.refresh(slots: Self.eighths, maximumSize: Self.size) { stale.append($0.count) }
+        let older = filmstrip.generators
+        filmstrip.refresh(slots: [1.5...2.5], maximumSize: Self.size) { current.append($0.count) }
+        #expect(older.count == 3)
+        #expect(!filmstrip.generators.contains { newer in older.contains { $0 === newer } })
+        try await settle(filmstrip)
+
+        #expect(stale == [8], "only the immediate fill, before the newer refresh")
+        #expect(current == [1, 1])
+    }
+
+    @Test func cancellingStopsEveryGenerator() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let filmstrip = try await filmstrip(fixture, parallelism: 3)
+        var deliveries = 0
+
+        filmstrip.refresh(slots: Self.eighths, maximumSize: Self.size) { _ in deliveries += 1 }
+        #expect(filmstrip.generators.count == 3)
+        filmstrip.cancel()
+        #expect(filmstrip.generators.isEmpty)
+        #expect(!filmstrip.isGenerating)
+        try await settle(filmstrip)
+
+        #expect(deliveries == 1, "only the immediate fill")
     }
 }
