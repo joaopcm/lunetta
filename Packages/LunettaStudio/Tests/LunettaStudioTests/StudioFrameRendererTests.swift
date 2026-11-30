@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 private let context = CIContext(options: [.useSoftwareRenderer: true, .outputColorSpace: sRGB])
 
-private struct RGBA {
+private struct RGBA: Equatable {
     let r, g, b: Int
 
     var isScreenGray: Bool { abs(r - 128) <= 2 && abs(g - 128) <= 2 && abs(b - 128) <= 2 }
@@ -105,8 +105,20 @@ private func renderer(
         logs: events.map(CaptureEventLog.init),
         cursors: CursorImageLibrary(folder: try cursors ?? cursorFolder()),
         sourceSize: source,
-        outputSize: output
+        outputSize: output,
+        untrimmed: ProjectTimeline(project: project, partDurations: Array(repeating: 60, count: project.parts.count))
     )
+}
+
+private func zoom(level: Double, spot: CGPoint, start: Double = 0, end: Double = 10) -> ZoomSegment {
+    ZoomSegment(id: UUID(), start: start, end: end, level: level, spot: spot, follow: .locked)
+}
+
+private func quadrants(_ size: PixelSize, colors: [CIColor]) -> CIImage {
+    let half = CGSize(width: size.width / 2, height: size.height / 2)
+    return zip([CGPoint(x: 0, y: 0), CGPoint(x: half.width, y: 0), CGPoint(x: 0, y: half.height), CGPoint(x: half.width, y: half.height)], colors)
+        .map { origin, color in CIImage(color: color).cropped(to: CGRect(origin: origin, size: half)) }
+        .reduce(CIImage.empty()) { $1.composited(over: $0) }
 }
 
 private let arrowAt300x250: [CaptureEvent] = [
@@ -327,4 +339,48 @@ private let arrowAt300x250: [CaptureEvent] = [
 
     let corner = Rendered(image, window: CGRect(x: 3830, y: 2150, width: 10, height: 10))
     #expect(corner.at(3839, 2159).isScreenGray)
+}
+
+@Test func aTwoTimesZoomShowsTheQuarterAroundTheSpot() throws {
+    var zoomed = project()
+    zoomed.zooms = [zoom(level: 2, spot: CGPoint(x: 0.25, y: 0.25))]
+    let studio = try renderer(zoomed, events: [[]])
+    let screen = quadrants(sourceSize, colors: [
+        CIColor(red: 1, green: 0, blue: 0), CIColor(red: 0, green: 1, blue: 0), CIColor(red: 0, green: 0, blue: 1), CIColor(red: 1, green: 1, blue: 0),
+    ])
+    let frame = render(studio.frame(screen: screen, camera: nil, part: 0, hostTime: 5), size: sourceSize)
+
+    for pixel in [frame.at(200, 150), frame.at(0, 0), frame.at(399, 0), frame.at(0, 299), frame.at(399, 299)] {
+        #expect(pixel.r > 240 && pixel.g < 15 && pixel.b < 15, "\(pixel)")
+    }
+}
+
+@Test func theCursorMovesAndScalesWithTheZoom() throws {
+    var zoomed = project()
+    zoomed.zooms = [zoom(level: 2, spot: CGPoint(x: 0.5, y: 0.5))]
+    let studio = try renderer(zoomed, events: [arrowAt300x250])
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 5), size: sourceSize)
+
+    // (300, 250) is the region's centre, so the tip lands on (200, 150); 8 pt at 2x spans x 198..213, y 136..151.
+    // Upscaling the 8 px image softens its outermost pixel row, so probe one pixel in from each edge and two out.
+    #expect(frame.at(199, 150).isCursorBlack)
+    #expect(frame.at(212, 137).isCursorBlack)
+    #expect(frame.at(196, 150).isScreenGray)
+    #expect(frame.at(215, 137).isScreenGray)
+    #expect(frame.at(212, 134).isScreenGray)
+    #expect(frame.at(199, 153).isScreenGray)
+}
+
+@Test func keysAndCameraStayPutDuringAZoom() throws {
+    let events: [CaptureEvent] = [.key(t: 4.8, label: "⌘K"), .bubble(t: 0, frame: CGRect(x: 300, y: 150, width: 100, height: 100))]
+    var zoomed = project()
+    zoomed.zooms = [zoom(level: 2, spot: CGPoint(x: 0.8, y: 0.8))]
+    let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 160, height: 120))
+    let plain = render(try renderer(project(), events: [events]).frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 5), size: sourceSize)
+    let during = render(try renderer(zoomed, events: [events]).frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 5), size: sourceSize)
+
+    #expect(plain.at(200, 27).g < 80 && plain.at(250, 100).r > 240)
+    for (x, y) in [(200, 27), (200, 73), (200, 22), (200, 77), (180, 50), (225, 100), (275, 100), (200, 100), (199, 100), (250, 149), (250, 150)] {
+        #expect(plain.at(x, y) == during.at(x, y), "(\(x), \(y)): \(plain.at(x, y)) vs \(during.at(x, y))")
+    }
 }
