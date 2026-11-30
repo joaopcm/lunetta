@@ -106,7 +106,7 @@ public final class Stitcher {
     }
 
     private let tuning: StitchTuning
-    private let first: Frame
+    private var first: Frame
     private var bands: Bands
     private var bandsLearned = false
     private var reference: Reference
@@ -128,6 +128,12 @@ public final class Stitcher {
         let rows = MovingRows(first, bands: bands, stride: tuning.sampleStride)
         reference = Reference(frame: first, top: 0, rows: rows, index: rows.index())
         deepest = Placed(frame: first, top: 0)
+    }
+
+    private func restart(from frame: Frame, rows: MovingRows) {
+        first = frame
+        reference = Reference(frame: frame, top: 0, rows: rows, index: rows.index())
+        deepest = Placed(frame: frame, top: 0)
     }
 
     public func append(_ frame: Frame) -> StitchUpdate {
@@ -161,7 +167,14 @@ public final class Stitcher {
                 rows = MovingRows(frame, bands: candidate, stride: tuning.sampleStride)
             }
             match = bestShift(of: rows, against: candidateReference, index: candidateIndex)
-            guard let match, match.shift != 0 else { return update(match == nil ? .lostOverlap : .tracking) }
+            // Nothing is stitched yet, so the page repainted in place (it gets focus back from the selection overlay as
+            // the stream starts) and this is the view to scroll from (docs/perf/2026-11-scrolling-capture.md, "Lost
+            // overlap in real use").
+            guard let match else {
+                restart(from: frame, rows: wholeFrameRows)
+                return update(.tracking)
+            }
+            guard match.shift != 0 else { return update(.tracking) }
             bands = candidate
             bandsLearned = true
             reference = Reference(frame: reference.frame, top: reference.top, rows: candidateReference, index: candidateIndex)
