@@ -502,6 +502,41 @@ private struct RenderCrashed: LocalizedError {
         #expect(await eventually { studio.thumbnail.thumbnailSizes == [CGSize(width: 64, height: 48)] })
     }
 
+    @Test func aSecondSavesUploadWaitsForAClosedCardsUploadToTheSameLink() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        var project = try studio.recording()
+        let earlier = UploadedCapture(key: "shots/Rec.mp4", link: URL(string: "https://shots.example.com/shots/Rec.mp4")!, bucket: shotsBucket)
+        studio.history.add(earlier, projectID: project.id)
+        var started = 0
+        var finished = 0
+        var heldUploads: [CheckedContinuation<Void, Never>] = []
+        let editing = studio.editing(upload: { _, _ in
+            started += 1
+            await withCheckedContinuation { heldUploads.append($0) }
+            finished += 1
+            return earlier
+        })
+
+        project.trim = 0.1...0.9
+        let first = try #require(editing.save(project))
+        await first.finished()
+        try #require(await eventually { started == 1 })
+        studio.thumbnail.perform(.close, onCardAt: 0)
+        project.trim = 0.3...0.6
+        let second = try #require(editing.save(project))
+        await second.finished()
+        try #require(await eventually { studio.thumbnail.count == 1 && studio.thumbnail.statusTexts == [nil] })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(started == 1)
+
+        heldUploads.removeFirst().resume()
+        #expect(await eventually { started == 2 })
+        #expect(finished == 1)
+        heldUploads.removeFirst().resume()
+        #expect(await eventually { studio.toasts.count == 2 })
+    }
+
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }

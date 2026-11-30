@@ -49,6 +49,9 @@ final class ThumbnailPresenter {
     private let settings: LunettaSettings
     private var items: [ThumbnailItem] = [] // newest first
     private var rerendersAwaitingACard: [URL: (job: RenderJob, record: UploadRecord?)] = [:]
+    /// Keyed by the link an upload replaces: a closed card's upload can still be running when a newer save uploads behind
+    /// the same link, and the older bytes must not land last.
+    private var uploadsReplacing: [URL: Task<Void, Never>] = [:]
     private var pinned: [NSPanel] = []
     private var editors: [URL: AnnotationEditor] = [:]
     private var expansion = PileExpansion<NSScreen>()
@@ -584,9 +587,11 @@ final class ThumbnailPresenter {
         guard !item.isUploading else { return }
         item.isUploading = true
         refreshHover()
-        Task {
+        let replacedLink = item.uploaded?.link ?? item.linkFromAnUnknownBucket
+        let earlierUpload = replacedLink.flatMap { uploadsReplacing[$0] }
+        let uploading = Task {
+            await earlierUpload?.value
             do {
-                let replacedLink = item.uploaded?.link ?? item.linkFromAnUnknownBucket
                 let uploaded = try await uploadFile(item.url, item.uploaded)
                 item.uploaded = uploaded
                 item.isUploading = false
@@ -603,6 +608,12 @@ final class ThumbnailPresenter {
                 showError("Lunetta couldn't upload the screenshot", error)
             }
             refreshHover()
+        }
+        guard let replacedLink else { return }
+        uploadsReplacing[replacedLink] = uploading
+        Task {
+            await uploading.value
+            if uploadsReplacing[replacedLink] == uploading { uploadsReplacing[replacedLink] = nil }
         }
     }
 
