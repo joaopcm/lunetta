@@ -134,19 +134,25 @@ final class ThumbnailPresenter {
     }
 
     /// A link already out gets the edit's new bytes. With no card for `url`, one appears now, so the render shows its
-    /// progress and offers Try Again; a save made while that card's first frame loads retargets the same card.
-    func rerender(_ url: URL, job: RenderJob, sharedAs record: UploadRecord?) {
-        if let item = items.first(where: { $0.url == url }) { return rerender(job, on: item, sharedAs: record) }
-        let cardIsComing = rerendersAwaitingACard[url] != nil
+    /// progress and offers Try Again; a save made while that card's first frame loads retargets the same card. False when
+    /// there is no screen to show a card on, so nothing follows the render.
+    @discardableResult
+    func rerender(_ url: URL, job: RenderJob, sharedAs record: UploadRecord?) -> Bool {
+        if let item = items.first(where: { $0.url == url }) {
+            rerender(job, on: item, sharedAs: record)
+            return true
+        }
+        if rerendersAwaitingACard[url] != nil {
+            rerendersAwaitingACard[url] = (job, record)
+            return true
+        }
+        guard let screen = screenUnderPointer else { return false }
         rerendersAwaitingACard[url] = (job, record)
-        if !cardIsComing { showCard(rerendering: url) }
+        showCard(rerendering: url, on: screen)
+        return true
     }
 
-    private func showCard(rerendering url: URL) {
-        guard let screen = screenUnderPointer else {
-            rerendersAwaitingACard[url] = nil
-            return
-        }
+    private func showCard(rerendering url: URL, on screen: NSScreen) {
         Task {
             let firstFrame = (try? await ThumbnailItem.videoThumbnail(of: url, on: screen)) ?? ThumbnailItem.placeholder
             guard let (job, record) = rerendersAwaitingACard.removeValue(forKey: url) else { return }

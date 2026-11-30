@@ -131,17 +131,16 @@ final class RecordingEditing {
     }
 
     /// An edit of a shared recording that quit mid-render goes up again behind its link (decision 12), so it resumes on a
-    /// card like any save. The renders behind no link come back for the caller to announce.
+    /// card like any save. The renders with no card, behind no link or with no screen to show one, come back for the
+    /// caller to announce.
     func resumePendingRenders() -> [RenderJob] {
-        var unshared: [RenderJob] = []
+        var withoutACard: [RenderJob] = []
         for job in queue.resumePending() {
-            if let record = history.record(forProject: job.project.id) {
-                thumbnail.rerender(job.project.output.file, job: job, sharedAs: record)
-            } else {
-                unshared.append(job)
-            }
+            if let record = history.record(forProject: job.project.id),
+               thumbnail.rerender(job.project.output.file, job: job, sharedAs: record) { continue }
+            withoutACard.append(job)
         }
-        return unshared
+        return withoutACard
     }
 
     var openEditors: [RecordingEditor] { Array(editors.values) }
