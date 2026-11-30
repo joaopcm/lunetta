@@ -362,6 +362,37 @@ private final class Calls {
         #expect(editor.transport.playButton.accessibilityLabel() == "Pause")
     }
 
+    @Test func theWindowLooksLikeAnnotate() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let window = editor.window
+
+        #expect(window.styleMask.isSuperset(of: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]))
+        #expect(window.titlebarAppearsTransparent)
+        #expect(window.titleVisibility == .hidden)
+        #expect(window.title == fixture.project.output.file.lastPathComponent)
+        #expect(window.tabbingMode == .disallowed)
+        #expect(window.contentMinSize == RecordingEditor.minimumContentSize)
+    }
+
+    @Test func theMinimumWindowStillFitsTheChrome() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.setContentSize(RecordingEditor.minimumContentSize)
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+
+        let preview = editor.previewFrame
+        #expect(preview.width > 0 && preview.height > 0)
+        #expect(editor.timelinePanel.frame.minY >= editor.transport.frame.maxY)
+        #expect(preview.minY >= editor.timelinePanel.frame.maxY)
+        #expect(preview.maxY <= editor.window.contentLayoutRect.maxY)
+    }
+
     @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {
         let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
 

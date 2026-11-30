@@ -100,8 +100,12 @@ public enum Glass {
     }
 
     /// A rounded glass surface behind `content`, such as a floating panel's whole body.
-    public static func surface(holding content: NSView, cornerRadius: CGFloat) -> NSView {
-        let surface = background(cornerRadius: cornerRadius)
+    public static func surface(
+        holding content: NSView,
+        cornerRadius: CGFloat,
+        blending: NSVisualEffectView.BlendingMode = .behindWindow
+    ) -> NSView {
+        let surface = background(cornerRadius: cornerRadius, blending: blending)
         setContent(content, of: surface)
         return surface
     }

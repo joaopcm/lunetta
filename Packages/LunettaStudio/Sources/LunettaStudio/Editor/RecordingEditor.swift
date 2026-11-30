@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import AVKit
 import LunettaCore
+import LunettaUI
 
 enum DiscardChoice {
     case discard, keepEditing
@@ -11,9 +12,11 @@ enum DiscardChoice {
 public final class RecordingEditor: NSObject, NSWindowDelegate {
     // The share of the visible screen a pinned screenshot opens at (ThumbnailPresenter.pin), so both open alike.
     private static let shareOfVisibleScreen: CGFloat = 0.6
-    private static let transportHeight: CGFloat = 44
-    private static let timelineHeight: CGFloat = 56
-    private static let minimumWidth: CGFloat = 480
+    private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
+    private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 1) + Glass.dockSpacing
+        + Glass.toolbarHeight + Glass.chromeMargin
+    // Measured on macOS 27: dock 197 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 156 pt under a 32 pt titlebar and 132 pt of chrome.
+    static let minimumContentSize = CGSize(width: 480, height: 320)
 
     public private(set) var selection: TrimSelection
     public var isDirty: Bool { selection != savedSelection }
@@ -21,12 +24,14 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     let window: EditorWindow
     let transport = TransportBar()
     let timeline = TimelineView()
+    let timelinePanel: TimelinePanel
     var confirmDiscard: @MainActor () -> DiscardChoice = RecordingEditor.askToDiscard
 
     private var project: RecordingProject
     private var savedSelection: TrimSelection
     private let player: AVPlayer
-    private let playerView: AVPlayerView
+    private let playerView = AVPlayerView()
+    private var previewTrailing: NSLayoutConstraint!
     private let onSave: (RecordingProject) -> Bool
     private let onClose: () -> Void
     private(set) var playhead: Double
@@ -37,6 +42,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     var isPlaying: Bool { player.rate != 0 }
     var playerTime: Double { player.currentTime().seconds }
     var playbackEnd: Double? { player.currentItem?.forwardPlaybackEndTime.seconds }
+    var previewFrame: CGRect { playerView.frame }
 
     public static func open(
         project: RecordingProject,
@@ -47,15 +53,20 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     ) async throws(RenderError) -> RecordingEditor {
         let output = try await ProjectComposition.outputSize(project: project, folder: folder)
         let area = previewArea(for: output, scale: screen.backingScaleFactor, visible: screen.visibleFrame)
-        let playerView = AVPlayerView(
-            frame: CGRect(x: 0, y: transportHeight + timelineHeight, width: max(area.width, minimumWidth), height: area.height)
-        )
+        let contentSize = contentSize(forPreview: area)
         let previewSize = PixelSize(
-            width: Int(playerView.bounds.width * screen.backingScaleFactor),
-            height: Int(playerView.bounds.height * screen.backingScaleFactor)
+            width: Int(contentSize.width * screen.backingScaleFactor),
+            height: Int(area.height * screen.backingScaleFactor)
         )
         let composition = try await ProjectComposition.makeUntrimmed(project: project, folder: folder, previewSize: previewSize)
-        return RecordingEditor(project: project, composition: composition, playerView: playerView, onSave: onSave, onClose: onClose)
+        return RecordingEditor(project: project, composition: composition, contentSize: contentSize, onSave: onSave, onClose: onClose)
+    }
+
+    static func contentSize(forPreview preview: CGSize) -> CGSize {
+        CGSize(
+            width: max(preview.width, minimumContentSize.width),
+            height: max(titlebarHeight + preview.height + chromeHeight, minimumContentSize.height)
+        )
     }
 
     static func previewArea(for output: PixelSize, scale: CGFloat, visible: CGRect) -> CGSize {
@@ -67,12 +78,11 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private init(
         project: RecordingProject,
         composition: ProjectComposition,
-        playerView: AVPlayerView,
+        contentSize: CGSize,
         onSave: @escaping (RecordingProject) -> Bool,
         onClose: @escaping () -> Void
     ) {
         self.project = project
-        self.playerView = playerView
         self.onSave = onSave
         self.onClose = onClose
         selection = TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim)
@@ -86,15 +96,16 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         playerView.player = player
         playerView.controlsStyle = .none
 
-        let width = playerView.frame.width
-        transport.frame = CGRect(x: 0, y: Self.timelineHeight, width: width, height: Self.transportHeight)
-        timeline.frame = CGRect(x: 0, y: 0, width: width, height: Self.timelineHeight)
-        window = EditorWindow(contentSize: CGSize(width: width, height: playerView.frame.maxY))
+        timelinePanel = TimelinePanel(lanes: [timeline])
+        window = EditorWindow(contentSize: contentSize)
         window.title = project.output.file.lastPathComponent
-        window.contentView?.addSubview(playerView)
-        window.contentView?.addSubview(transport)
-        window.contentView?.addSubview(timeline)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.tabbingMode = .disallowed
+        window.backgroundColor = .underPageBackgroundColor
+        window.contentMinSize = Self.minimumContentSize
         super.init()
+        layOut()
 
         window.delegate = self
         window.onPlayPause = { [weak self] in self?.togglePlayback() }
@@ -118,6 +129,31 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         }
         seek(to: playhead)
         refresh()
+    }
+
+    private func layOut() {
+        guard let content = window.contentView, let belowTitlebar = window.contentLayoutGuide as? NSLayoutGuide else { return }
+        for view in [playerView, timelinePanel, transport] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
+        let dockCenter = transport.centerXAnchor.constraint(equalTo: content.centerXAnchor)
+        dockCenter.priority = .dragThatCannotResizeWindow
+        previewTrailing = content.trailingAnchor.constraint(equalTo: playerView.trailingAnchor)
+        NSLayoutConstraint.activate([
+            dockCenter,
+            transport.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Glass.chromeMargin),
+            transport.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Glass.chromeMargin),
+            transport.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Glass.chromeMargin),
+            timelinePanel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Glass.chromeMargin),
+            timelinePanel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Glass.chromeMargin),
+            timelinePanel.bottomAnchor.constraint(equalTo: transport.topAnchor, constant: -Glass.dockSpacing),
+            playerView.topAnchor.constraint(equalTo: belowTitlebar.topAnchor),
+            playerView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            previewTrailing,
+            playerView.bottomAnchor.constraint(equalTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin),
+        ])
+        content.layoutSubtreeIfNeeded()
     }
 
     public func show(on screen: NSScreen) {
@@ -248,7 +284,7 @@ final class EditorWindow: NSWindow {
     var onCancel: () -> Void = {}
 
     init(contentSize: CGSize) {
-        super.init(contentRect: CGRect(origin: .zero, size: contentSize), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        super.init(contentRect: CGRect(origin: .zero, size: contentSize), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
     }
 
