@@ -220,7 +220,7 @@ private final class FailureBox: Sendable {
     let presenter = fixture.presenter()
 
     presenter.show(fixture.file, precomputedThumbnail: try fixture.firstFrame(), render: try fixture.record())
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { presenter.statusTexts == ["Rendering 42%"] })
 
     #expect(presenter.count == 1)
     #expect(presenter.statusTexts == ["Rendering 42%"])
@@ -242,7 +242,7 @@ private final class FailureBox: Sendable {
     try Data().write(to: fixture.file)
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { presenter.count == 0 })
 
     #expect(presenter.count == 0)
     let copied = fixture.pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL]
@@ -276,7 +276,7 @@ private final class FailureBox: Sendable {
 
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { presenter.statusTexts == ["Couldn't render"] })
     #expect(presenter.statusTexts == ["Couldn't render"])
     #expect(fixture.problems == ["Lunetta couldn't render the recording: The disk is full."])
 
@@ -285,7 +285,7 @@ private final class FailureBox: Sendable {
     #expect(fixture.pasteboard.pasteboardItems?.isEmpty ?? true)
 
     presenter.perform(.retryRender, onCardAt: 0)
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { presenter.statusTexts == ["Rendering 0%"] })
     #expect(presenter.statusTexts == ["Rendering 0%"])
     fixture.finishRender()
     await job.finished()
@@ -304,12 +304,12 @@ private final class FailureBox: Sendable {
     presenter.show(fixture.file, precomputedThumbnail: try fixture.firstFrame(), render: job)
 
     fixture.finishRender()
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { presenter.statusTexts == ["Compressing"] })
     #expect(presenter.statusTexts == ["Compressing"])
 
     fixture.finishCompression()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { presenter.statusTexts == ["62% smaller"] })
     #expect(presenter.statusTexts == ["62% smaller"])
 }
 
@@ -326,7 +326,7 @@ private final class FailureBox: Sendable {
 
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(400))
+    try await wait(until: { presenter.count == 0 })
     #expect(presenter.count == 0)
 }
 
@@ -343,7 +343,7 @@ private final class FailureBox: Sendable {
 
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { !fixture.edits.isEmpty })
 
     #expect(fixture.edits == [fixture.file])
     #expect(fixture.editedProjects == [job.project.id])
@@ -385,7 +385,7 @@ private final class FailureBox: Sendable {
     try await fixture.closeCard(of: presenter)
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { !fixture.problems.isEmpty })
 
     #expect(fixture.problems == ["Lunetta couldn't render the recording: The disk is full."])
 }
@@ -400,7 +400,7 @@ private final class FailureBox: Sendable {
     presenter.show(fixture.file, precomputedThumbnail: try fixture.firstFrame(), render: job)
 
     fixture.finishRender()
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { presenter.statusTexts == ["Compressing"] })
     fixture.finishCompression()
     await job.finished()
     try await wait(until: { presenter.statusTexts == [nil] })
@@ -429,9 +429,9 @@ private final class FailureBox: Sendable {
     #expect(presenter.statusTexts == [nil])
 }
 
-// The pill hides when its 0.15 s fade-out completes on the main run loop; 10 s is far past it, so only a stuck card
-// reaches the deadline.
-@MainActor private func wait(until done: () -> Bool) async throws {
+// Cards change in main-actor tasks and animation completions a loaded CI runner can hold back for hundreds of
+// milliseconds; 10 s is far past any of them, so only a stuck card reaches the deadline.
+@MainActor func wait(until done: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(10)
     while !done(), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(10))

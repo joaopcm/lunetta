@@ -41,7 +41,7 @@ private let shotsUpload = UploadedCapture(
     let png = try writePNG()
 
     presenter.show(png)
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { !log.reported.isEmpty })
 
     #expect(log.files == [png])
     #expect(log.reported == [uploaded])
@@ -98,7 +98,7 @@ private let shotsUpload = UploadedCapture(
     var links = reported.stream.makeAsyncIterator()
     #expect(await links.next() == uploaded)
     #expect(presenter.count == 1)
-    try await Task.sleep(for: .milliseconds(400))
+    try await wait(until: { presenter.count == 0 })
     #expect(presenter.count == 0) // the finished upload hands the card back to auto-hide
 }
 
@@ -117,10 +117,10 @@ private let shotsUpload = UploadedCapture(
     )
     let png = try writePNG()
     presenter.show(png)
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { !log.reported.isEmpty })
 
     presenter.annotationsSaved(to: png, try CaptureEditor.image(at: png))
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { log.reported.count == 2 })
 
     #expect(log.replacing == [nil, shotsUpload])
     #expect(log.reported == [shotsUpload, shotsUpload])
@@ -146,14 +146,14 @@ private let shotsUpload = UploadedCapture(
     )
     let png = try writePNG()
     presenter.show(png)
-    try await Task.sleep(for: .milliseconds(100))
+    try await wait(until: { !log.replacing.isEmpty })
 
     presenter.annotationsSaved(to: png, try CaptureEditor.image(at: png))
     try await Task.sleep(for: .milliseconds(100))
     #expect(log.replacing == [nil])
 
     bucketAnswers.continuation.yield()
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { log.reported.count == 2 })
     #expect(log.replacing == [nil, shotsUpload])
     #expect(log.reported == [shotsUpload, shotsUpload])
 }
@@ -187,7 +187,7 @@ private let shotsUpload = UploadedCapture(
 
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { !uploaded.isEmpty })
     #expect(uploaded == [fixture.file])
 }
 
@@ -206,7 +206,7 @@ private let shotsUpload = UploadedCapture(
     try await fixture.closeCard(of: presenter)
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { !uploaded.isEmpty })
 
     #expect(uploaded == [fixture.file])
 }

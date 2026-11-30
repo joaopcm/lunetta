@@ -34,7 +34,7 @@ let offScreen = CGPoint(x: -10_000, y: -10_000) // the real pointer could hover 
     try await Task.sleep(for: .milliseconds(600))
     #expect(presenter.count == 2) // 1.2 s after the first capture, nothing has gone yet
 
-    try await Task.sleep(for: .seconds(1))
+    try await wait(until: { presenter.count == 0 })
     #expect(presenter.count == 0) // the whole pile went together
 }
 
@@ -59,6 +59,6 @@ let offScreen = CGPoint(x: -10_000, y: -10_000) // the real pointer could hover 
     presenter.setDraggingOut(false)
     try await Task.sleep(for: .milliseconds(100))
     #expect(presenter.count == 1) // the countdown starts over when the drag ends
-    try await Task.sleep(for: .milliseconds(700))
+    try await wait(until: { presenter.count == 0 })
     #expect(presenter.count == 0)
 }
