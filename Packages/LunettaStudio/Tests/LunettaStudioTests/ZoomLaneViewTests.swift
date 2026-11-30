@@ -144,6 +144,8 @@ private final class Lane {
     @Test func commandASelectsEveryBlock() throws {
         let a = zoom(1, 2), b = zoom(3, 3.5)
         let lane = Lane([a, b])
+        #expect(!lane.view.performKeyEquivalent(with: try lane.key("a", keyCode: 0, modifiers: .command)), "only while the lane has focus")
+        lane.window.makeFirstResponder(lane.view)
 
         #expect(lane.view.performKeyEquivalent(with: try lane.key("a", keyCode: 0, modifiers: .command)))
 

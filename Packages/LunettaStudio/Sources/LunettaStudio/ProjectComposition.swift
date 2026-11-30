@@ -11,6 +11,7 @@ public struct ProjectComposition {
     public let outputSize: PixelSize
     public let timeline: ProjectTimeline
     public let renderer: StudioFrameRenderer
+    public let losslessHeadroom: Double
 
     /// Checks every file and value the renderer would otherwise quietly draw without, so a broken project fails here,
     /// naming what's wrong, instead of rendering without its cursor or camera.
@@ -142,7 +143,8 @@ public struct ProjectComposition {
         }
         return ProjectComposition(
             asset: composition, screenOnly: screenOnly, videoComposition: videoComposition, audioMix: nil, outputSize: output, timeline: timeline,
-            renderer: renderer
+            renderer: renderer,
+            losslessHeadroom: min(Double(source.width) / Double(fullSize.width), Double(source.height) / Double(fullSize.height))
         )
     }
 

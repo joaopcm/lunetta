@@ -14,7 +14,7 @@ final class ZoomLaneView: NSView {
     }
 
     private static let edgeZone: CGFloat = 6
-    private static let minimumLength = 0.5
+    static let minimumLength = 0.5
     private static let blockInset: CGFloat = 6
     private static let deleteKey: UInt16 = 51
     private static let forwardDeleteKey: UInt16 = 117
@@ -114,7 +114,8 @@ final class ZoomLaneView: NSView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+        guard window?.firstResponder === self,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
               event.charactersIgnoringModifiers == "a"
         else { return super.performKeyEquivalent(with: event) }
         onSelect(Set(zooms.map(\.id)))

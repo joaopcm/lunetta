@@ -43,16 +43,30 @@ public final class StudioFrameRenderer: Sendable {
         zoomState.withLock { $0 = (zooms, path) }
     }
 
-    public func visibleRect(part: Int, hostTime: Double) -> CGRect {
-        let t = untrimmed.untrimmedTime(part: part, partTime: hostTime - project.parts[part].screenStartHostTime)
-        return zoomState.withLock { $0.path }.visibleRect(at: t)
+    public func visibleRect(at t: Double) -> CGRect {
+        zoomState.withLock { $0.path }.visibleRect(at: t)
+    }
+
+    public func pointerSpot(at t: Double) -> CGPoint? {
+        let located = untrimmed.locate(t)
+        let log = logs[located.part]
+        let region = region(in: log, at: located.hostTime)
+        guard let pointer = log.pointer(at: located.hostTime), region.contains(pointer) else { return nil }
+        return CGPoint(x: (pointer.x - region.minX) / region.width, y: (pointer.y - region.minY) / region.height)
+    }
+
+    public func autoZoomInput() -> AutoZoomInput {
+        AutoZoomInput.from(logs: logs, timeline: untrimmed) { [project, logs] part, hostTime in
+            Self.region(of: project, in: logs[part], at: hostTime)
+        }
     }
 
     public func frame(screen: CIImage, camera: CIImage?, part: Int, hostTime: Double) -> CIImage {
         let log = logs[part]
         let region = region(in: log, at: hostTime)
         let canvas = Canvas(region: region, source: sourceSize, output: outputSize)
-        let zoomed = Canvas(region: region, visible: visibleRect(part: part, hostTime: hostTime), source: sourceSize, output: outputSize)
+        let t = untrimmed.untrimmedTime(part: part, partTime: hostTime - project.parts[part].screenStartHostTime)
+        let zoomed = Canvas(region: region, visible: visibleRect(at: t), source: sourceSize, output: outputSize)
         var layers: [CIImage] = []
         if project.overlays.clicks { layers += clickRings(in: log, at: hostTime, on: zoomed) }
         if project.overlays.keys, let keys = keysCapsule(in: log, at: hostTime, on: canvas) { layers.append(keys) }

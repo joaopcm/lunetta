@@ -27,7 +27,7 @@ struct Fixture {
     var output: URL { root.appending(path: "saved/Recording.mp4") }
     var scratch: URL { folder.appending(path: "render.mp4") }
 
-    static func make(screenGrays: [Int] = [128, 128]) async throws -> Fixture {
+    static func make(screenGrays: [Int] = [128, 128], extraEvents: [[CaptureEvent]] = [[], []]) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "LunettaExport-\(UUID().uuidString)")
         let folder = root.appending(path: "project")
         try FileManager.default.createDirectory(at: folder.appending(path: "cursors"), withIntermediateDirectories: true)
@@ -48,7 +48,7 @@ struct Fixture {
                 .pointer(t: start, x: 260, y: 220),
                 .cursor(t: start, image: "arrow.png", hotspotX: 1, hotspotY: 1),
                 .bubble(t: start, frame: bubble),
-            ], to: folder.appending(path: part.events))
+            ] + extraEvents[index], to: folder.appending(path: part.events))
             parts.append(part)
         }
         try await writeCamera(to: folder.appending(path: "part-1.camera.mov"))

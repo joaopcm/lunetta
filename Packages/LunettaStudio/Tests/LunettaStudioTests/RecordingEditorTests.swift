@@ -248,6 +248,170 @@ private final class Calls {
         #expect(editor.zooms == [block])
     }
 
+    private func lockedZoom(_ start: Double, _ end: Double) -> ZoomSegment {
+        ZoomSegment(id: UUID(), start: start, end: end, level: 2, spot: CGPoint(x: 0.5, y: 0.5), follow: .locked)
+    }
+
+    private func pressZ(_ editor: RecordingEditor) throws {
+        editor.window.sendEvent(try key("z", keyCode: 6, in: editor.window))
+    }
+
+    @Test func addZoomPutsADefaultZoomAtThePlayhead() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.timeline.onScrub(1)
+        try pressZ(editor)
+
+        let added = try #require(editor.zooms.first)
+        #expect(editor.zooms.count == 1)
+        #expect(added.start == 1 && added.end == 4 && added.level == ZoomLevels.defaultLevel && added.follow == .lockedThenPans)
+        #expect(editor.selectedZooms == [added.id])
+        // The fixture's pointer sits at (260, 220) in a (100, 100, 320, 240) area.
+        #expect(abs(added.spot.x - 0.5) < 1e-9 && abs(added.spot.y - 0.5) < 1e-9)
+    }
+
+    @Test func addZoomStopsAtTheNextZoomAndSkipsWhenThereIsNoRoom() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.zooms = [lockedZoom(2.5, 3.5)]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.timeline.onScrub(1)
+        editor.transport.addZoomButton.performClick(nil)
+        #expect(editor.zooms.map(\.start) == [1, 2.5] && editor.zooms.map(\.end) == [2.5, 3.5])
+
+        editor.timeline.onScrub(3.7)
+        try pressZ(editor)
+        #expect(editor.zooms.count == 2, "0.3 s before the end is too little room")
+        editor.timeline.onScrub(3)
+        try pressZ(editor)
+        #expect(editor.zooms.count == 2, "inside a zoom there is no room")
+    }
+
+    @Test func autoZoomAddsZoomsAsOneUndoStep() async throws {
+        let fixture = try await Fixture.make(extraEvents: [[.click(t: 1000.5, x: 200, y: 200), .click(t: 1001, x: 240, y: 200)], []])
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.transport.autoZoomButton.performClick(nil)
+        #expect(editor.zooms.count == 1)
+        #expect(editor.selectedZooms == Set(editor.zooms.map(\.id)))
+
+        #expect(editor.window.performKeyEquivalent(with: try key("z", keyCode: 6, modifiers: .command, in: editor.window)))
+        #expect(editor.zooms.isEmpty)
+    }
+
+    @Test func autoZoomWithNothingToZoomSaysSo() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.transport.autoZoomButton.performClick(nil)
+
+        #expect(editor.zooms.isEmpty)
+        #expect(editor.caption == "No clicks to zoom into")
+        #expect(!editor.document.canUndo)
+    }
+
+    @Test func selectingAZoomShowsTheInspectorAndSeeksIntoIt() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = lockedZoom(1, 3)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        #expect(editor.previewTrailing.constant == 0)
+
+        editor.zoomLane.onSelect([block.id])
+
+        #expect(editor.previewTrailing.constant == -236)
+        #expect(abs(editor.playhead - 1.6) < 1e-9)
+        #expect(!editor.isPlaying)
+        editor.zoomLane.onSelect([])
+        #expect(editor.previewTrailing.constant == 0)
+    }
+
+    @Test func theInspectorsLevelChangesEverySelectedZoom() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.zooms = [lockedZoom(0.5, 1), lockedZoom(1.5, 2), lockedZoom(3, 3.5)]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.zoomLane.onSelect(Set(editor.zooms.prefix(2).map(\.id)))
+        editor.inspector.onLevel(2.5)
+        #expect(editor.zooms.map(\.level) == [2.5, 2.5, 2])
+
+        editor.inspector.onFollow(.lockedThenPans)
+        #expect(editor.zooms.map(\.follow) == [.lockedThenPans, .lockedThenPans, .locked])
+
+        editor.inspector.onApplyToAll()
+        #expect(editor.zooms.map(\.level) == [2.5, 2.5, 2.5])
+    }
+
+    @Test func clickingThePreviewSetsTheSpot() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = lockedZoom(1, 3)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.zoomLane.onSelect([block.id])
+        editor.timeline.onScrub(2)
+
+        editor.previewClicked(at: CGPoint(x: editor.previewFrame.width, y: editor.previewFrame.height))
+
+        let spot = try #require(editor.zooms.first?.spot)
+        #expect(abs(spot.x - 0.75) < 1e-6 && abs(spot.y - 0.75) < 1e-6, "\(spot)")
+    }
+
+    @Test func clickingThePreviewWithoutOneSelectedZoomChangesNothing() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.zooms = [lockedZoom(1, 3)]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.previewClicked(at: .zero)
+
+        #expect(editor.zooms == fixture.project.zooms)
+    }
+
+    @Test func editsReachTheRenderer() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        try pressZ(editor)
+        #expect(!editor.zooms.isEmpty && editor.renderer.zooms == editor.zooms)
+        editor.undo()
+        #expect(editor.renderer.zooms.isEmpty)
+    }
+
+    @Test func theUndoButtonsFollowTheHistory() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let transport = editor.transport
+        #expect(!transport.undoButton.isEnabled && !transport.redoButton.isEnabled)
+
+        editor.timeline.onMoveEnd(3)
+        #expect(transport.undoButton.isEnabled && !transport.redoButton.isEnabled)
+        transport.undoButton.performClick(nil)
+        #expect(editor.selection.range == 0...4)
+        #expect(!transport.undoButton.isEnabled && transport.redoButton.isEnabled)
+        transport.redoButton.performClick(nil)
+        #expect(editor.selection.range == 0...3)
+    }
+
     @Test func savingWithNoChangesJustCloses() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }
