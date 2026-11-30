@@ -537,6 +537,31 @@ private struct RenderCrashed: LocalizedError {
         #expect(await eventually { studio.toasts.count == 2 })
     }
 
+    @Test func aCaptureClosedMidRenderThenEditedDoesntUploadAfterCapture() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.holdsRenders = true
+        studio.settings.uploadAfterCapture = true
+        var project = try studio.recording()
+        let editing = studio.editing(upload: studio.uploadingTo(shotsBucket, key: "shots/Rec.mp4"))
+        let capture = studio.queue.enqueue(project)
+        let firstFrame = try image(width: 48, height: 32, opaque: CGRect(x: 0, y: 0, width: 48, height: 32))
+        studio.thumbnail.show(project.output.file, precomputedThumbnail: firstFrame, render: capture)
+        studio.thumbnail.perform(.close, onCardAt: 0)
+
+        project.trim = 0.2...0.8
+        let edit = try #require(editing.save(project))
+        studio.releaseRender()
+        await capture.finished()
+        studio.releaseRender()
+        await edit.finished()
+
+        #expect(capture.wasSuperseded)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(studio.replacing.isEmpty)
+        #expect(studio.toasts.isEmpty)
+    }
+
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }
