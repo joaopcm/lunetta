@@ -253,7 +253,7 @@ final class ThumbnailPresenter {
 
     /// The card follows the render until the file is final, the same way it follows compression. A failed render
     /// stops here and waits for Try Again. The chain keeps the item alive until the job ends, so a card closed mid-render
-    /// still reports a failure and still uploads after capture.
+    /// still reports a failure and still uploads after capture, unless a newer save supersedes it.
     private func follow(_ job: RenderJob, on item: ThumbnailItem) {
         guard item.render === job else { return }
         switch job.phase {
@@ -278,7 +278,10 @@ final class ThumbnailPresenter {
             if let failure = job.linkFailure {
                 showError("Lunetta couldn't link the recording to its project", message: failure)
             }
-            if !job.wasSuperseded { uploadAgainIfShared(item) }
+            if !job.wasSuperseded {
+                if item.rendersAnEdit { showRenderedFrame(on: item) }
+                uploadAgainIfShared(item)
+            }
             return releaseWaitingActions(of: item, isCapture: !job.wasSuperseded && !item.rendersAnEdit)
         case let .failed(reason):
             item.status = .failed("Couldn't render")
@@ -293,6 +296,18 @@ final class ThumbnailPresenter {
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.follow(job, on: item)
+            }
+        }
+    }
+
+    /// An edit's card came up with the frame from before the edit, or none when that file wasn't readable.
+    private func showRenderedFrame(on item: ThumbnailItem) {
+        Task {
+            do {
+                item.view.show(try await ThumbnailItem.videoThumbnail(of: item.url, on: item.screen), fullPixelSize: nil)
+            } catch {
+                Logger(subsystem: "com.joaopcm.lunetta", category: "thumbnail")
+                    .error("no thumbnail for \(item.url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -464,6 +479,8 @@ final class ThumbnailPresenter {
 
     /// Each card's status capsule text, newest first; nil while it shows none.
     var statusTexts: [String?] { items.map(\.view.statusText) }
+
+    var thumbnailSizes: [CGSize] { items.map(\.view.thumbnailSize) }
 
     func perform(_ action: ThumbnailView.Action, onCardAt index: Int) {
         handle(action, for: items[index])
@@ -987,6 +1004,8 @@ final class ThumbnailView: NSView, NSDraggingSource {
     var statusText: String? {
         compressionStatus.isHidden ? nil : compressionLabel.stringValue
     }
+
+    var thumbnailSize: CGSize { thumbnail.size }
 
     /// The spinner crossfades into a checkmark and the result while the pill eases to its new width, then the pill fades.
     func showCompressed(_ result: CompressionResult?) {

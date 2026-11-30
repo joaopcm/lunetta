@@ -485,6 +485,23 @@ private struct RenderCrashed: LocalizedError {
         editing.openEditors.forEach { $0.close() }
     }
 
+    @Test func anEditsCardShowsTheRenderedFrameOnceItsDone() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.holdsRenders = true
+        var project = try studio.recording()
+        try Data("not a video".utf8).write(to: project.output.file)
+        let editing = studio.editing(upload: noUpload)
+
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+        try #require(await eventually { studio.thumbnail.thumbnailSizes == [CGSize(width: 3, height: 2)] })
+        studio.releaseRender()
+        await job.finished()
+
+        #expect(await eventually { studio.thumbnail.thumbnailSizes == [CGSize(width: 64, height: 48)] })
+    }
+
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }
