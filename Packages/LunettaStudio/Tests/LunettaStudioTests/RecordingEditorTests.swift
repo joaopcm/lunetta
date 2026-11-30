@@ -336,6 +336,35 @@ private final class Calls {
         #expect(editor.zooms.isEmpty)
     }
 
+    @Test func deleteRemovesAnAddedZoomWithoutClickingTheLane() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        try pressZ(editor)
+        #expect(editor.zooms.count == 1)
+        editor.window.sendEvent(try key("\u{7f}", keyCode: 51, in: editor.window))
+
+        #expect(editor.zooms.isEmpty)
+    }
+
+    @Test func commandASelectsEveryZoomAfterAutoZoomWithoutClickingTheLane() async throws {
+        var fixture = try await Fixture.make(extraEvents: [[.click(t: 1000.5, x: 200, y: 200), .click(t: 1001, x: 240, y: 200)], []])
+        defer { fixture.remove() }
+        fixture.project.zooms = [lockedZoom(3.4, 3.9)]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.transport.autoZoomButton.performClick(nil)
+        #expect(editor.zooms.count == 2 && editor.selectedZooms.count == 1)
+        #expect(editor.window.performKeyEquivalent(with: try key("a", keyCode: 0, modifiers: .command, in: editor.window)))
+        #expect(editor.selectedZooms.count == 2)
+        editor.window.sendEvent(try key("\u{7f}", keyCode: 51, in: editor.window))
+
+        #expect(editor.zooms.isEmpty)
+    }
+
     @Test func autoZoomWithNothingToZoomSaysSo() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }

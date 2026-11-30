@@ -372,6 +372,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         zoomLane.selection = ids
         inspector.show(selectedZoomList)
         setInspector(open: !ids.isEmpty)
+        if !ids.isEmpty { window.makeFirstResponder(zoomLane) }
         guard seeking, changed, let first = selectedZoomList.first else { return }
         pauseAndSeek(to: selection.clampPlayhead(min(first.start + ZoomTuning.standard.transition, first.end)))
     }
