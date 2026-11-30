@@ -145,21 +145,36 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
+        let previewArea = NSLayoutGuide()
+        content.addLayoutGuide(previewArea)
         let dockCenter = transport.centerXAnchor.constraint(equalTo: content.centerXAnchor)
         dockCenter.priority = .dragThatCannotResizeWindow
-        previewTrailing = content.trailingAnchor.constraint(equalTo: playerView.trailingAnchor)
+        let fillWidth = playerView.widthAnchor.constraint(equalTo: previewArea.widthAnchor)
+        let fillHeight = playerView.heightAnchor.constraint(equalTo: previewArea.heightAnchor)
+        // Above windowSizeStayPut (500) these pulled the window to the preview's size and restarted the filmstrip.
+        fillWidth.priority = .defaultLow
+        fillHeight.priority = .defaultLow
+        previewTrailing = content.trailingAnchor.constraint(equalTo: previewArea.trailingAnchor)
         NSLayoutConstraint.activate([
             dockCenter,
             transport.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Glass.chromeMargin),
             transport.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Glass.chromeMargin),
             transport.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Glass.chromeMargin),
+            transport.heightAnchor.constraint(equalToConstant: Glass.toolbarHeight),
             timelinePanel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Glass.chromeMargin),
             timelinePanel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Glass.chromeMargin),
             timelinePanel.bottomAnchor.constraint(equalTo: transport.topAnchor, constant: -Glass.dockSpacing),
-            playerView.topAnchor.constraint(equalTo: belowTitlebar.topAnchor),
-            playerView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            previewArea.topAnchor.constraint(equalTo: belowTitlebar.topAnchor),
+            previewArea.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             previewTrailing,
-            playerView.bottomAnchor.constraint(equalTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin),
+            previewArea.bottomAnchor.constraint(equalTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin),
+            playerView.centerXAnchor.constraint(equalTo: previewArea.centerXAnchor),
+            playerView.centerYAnchor.constraint(equalTo: previewArea.centerYAnchor),
+            playerView.widthAnchor.constraint(equalTo: playerView.heightAnchor, multiplier: outputAspect),
+            playerView.widthAnchor.constraint(lessThanOrEqualTo: previewArea.widthAnchor),
+            playerView.heightAnchor.constraint(lessThanOrEqualTo: previewArea.heightAnchor),
+            fillWidth,
+            fillHeight,
         ])
         content.layoutSubtreeIfNeeded()
     }

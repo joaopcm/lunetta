@@ -393,6 +393,28 @@ private final class Calls {
         #expect(preview.maxY <= editor.window.contentLayoutRect.maxY)
     }
 
+    @Test(arguments: [CGSize(width: 1600, height: 500), CGSize(width: 500, height: 1200)])
+    func thePreviewKeepsTheVideosShapeSoNoBarsAreDrawn(window size: CGSize) async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.setContentSize(size)
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+
+        let preview = editor.previewFrame
+        let output = CGFloat(320) / 240
+        #expect(abs(preview.width - preview.height * output) <= 1, "\(preview)")
+        #expect(preview.minX >= 0 && preview.maxX <= size.width)
+        #expect(preview.minY >= editor.timelinePanel.frame.maxY)
+        #expect(preview.maxY <= editor.window.contentLayoutRect.maxY)
+        let available = CGSize(width: size.width, height: editor.window.contentLayoutRect.maxY - editor.timelinePanel.frame.maxY - 16)
+        #expect(abs(preview.width - available.width) <= 1 || abs(preview.height - available.height) <= 1, "fills one side: \(preview) in \(available)")
+        #expect(editor.transport.frame.height == editor.transport.fittingSize.height, "the dock keeps its height: \(editor.transport.frame)")
+        #expect(editor.transport.frame.minY == 16, "the chrome stays at the bottom")
+    }
+
     @Test func thePreviewIsRenderedForTheWholeScreenSoGrowingTheWindowStaysSharp() {
         let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
 
