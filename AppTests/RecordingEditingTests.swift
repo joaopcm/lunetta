@@ -466,6 +466,25 @@ private struct RenderCrashed: LocalizedError {
         editing.openEditors.forEach { $0.close() }
     }
 
+    @Test func openingTheSameUnlinkedFileTwiceImportsItOnce() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let file = studio.root.appending(path: "Downloaded.mp4")
+        try await writeScreen(to: file, seconds: 1)
+        let editing = studio.editing(upload: noUpload)
+        let screen = try #require(NSScreen.screens.first)
+
+        editing.edit(file: file, on: screen)
+        editing.edit(file: URL(filePath: studio.root.path + "/./Downloaded.mp4"), on: screen)
+
+        #expect(await eventually { editing.openEditors.count == 1 })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(editing.openEditors.count == 1)
+        let projects = try FileManager.default.contentsOfDirectory(atPath: studio.store.folder(for: UUID()).deletingLastPathComponent().path)
+        #expect(projects.count == 1)
+        editing.openEditors.forEach { $0.close() }
+    }
+
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }

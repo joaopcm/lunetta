@@ -12,6 +12,7 @@ final class RecordingEditing {
     private let onProblem: @MainActor (String) -> Void
     private var editors: [UUID: RecordingEditor] = [:]
     private var opening: Set<UUID> = []
+    private var openingFiles: Set<URL> = []
 
     init(
         store: ProjectStore,
@@ -29,8 +30,13 @@ final class RecordingEditing {
         self.onProblem = onProblem
     }
 
+    /// An unlinked file is copied into its new project before the editor opens, so a second open of it while that copy
+    /// runs would import it again.
     func edit(file: URL, on screen: NSScreen) {
+        let key = file.standardizedFileURL
+        guard openingFiles.insert(key).inserted else { return }
         Task {
+            defer { openingFiles.remove(key) }
             do {
                 let project = try await EditorOpening.project(for: file, store: store, settings: settings, now: Date())
                 edit(project: project, on: screen)
