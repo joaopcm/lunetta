@@ -37,15 +37,16 @@ public enum DisplayGeometry {
             .display
     }
 
+    /// On whole device pixels: ScreenCaptureKit resamples a source rect between them, so scrolled content never comes out
+    /// byte-identical (docs/perf/2026-11-scrolling-capture.md, "Lost overlap in real use").
     public static func sourceRect(for selection: CGRect, on display: DisplayInfo) -> CGRect? {
         let clipped = selection.intersection(display.frame)
         guard area(of: clipped) > 0 else { return nil }
-        return CGRect(
-            x: clipped.minX - display.frame.minX,
-            y: display.frame.maxY - clipped.maxY,
-            width: clipped.width,
-            height: clipped.height
-        )
+        func onPixel(_ points: CGFloat) -> CGFloat { (points * display.scale).rounded() / display.scale }
+        let left = onPixel(clipped.minX - display.frame.minX), right = onPixel(clipped.maxX - display.frame.minX)
+        let top = onPixel(display.frame.maxY - clipped.maxY), bottom = onPixel(display.frame.maxY - clipped.minY)
+        let snapped = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        return area(of: snapped) > 0 ? snapped : nil
     }
 
     public static func pixelSize(of rect: CGRect, scale: CGFloat) -> (width: Int, height: Int) {

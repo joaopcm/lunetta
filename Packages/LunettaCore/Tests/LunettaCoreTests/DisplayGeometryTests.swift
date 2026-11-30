@@ -27,6 +27,19 @@ private let above = DisplayInfo(id: 3, frame: CGRect(x: 0, y: 982, width: 1512, 
     #expect(DisplayGeometry.sourceRect(for: sel, on: main)?.width == 500)
 }
 
+/// A selection drawn with the pointer lands between device pixels, and ScreenCaptureKit resamples a source rect that does:
+/// scrolled text then never comes out byte-identical (docs/perf/2026-11-scrolling-capture.md, "Lost overlap in real
+/// use"). This is the selection from that report, on a Dell S3225QC at 2x.
+@Test func sourceRectSnapsToTheNearestDevicePixels() {
+    let dell = DisplayInfo(id: 4, frame: CGRect(x: 0, y: 0, width: 3008, height: 1692), scale: 2)
+    let selection = CGRect(x: 67.828125, y: 695.80859375, width: 990.04296875, height: 654.73046875)
+    #expect(DisplayGeometry.sourceRect(for: selection, on: dell) == CGRect(x: 68, y: 341.5, width: 990, height: 654.5))
+}
+
+@Test func selectionWithinOnePixelHasNoSourceRect() {
+    #expect(DisplayGeometry.sourceRect(for: CGRect(x: 10.3, y: 10, width: 0.1, height: 50), on: main) == nil)
+}
+
 @Test func selectionOffAllDisplaysHasNoDisplay() {
     #expect(DisplayGeometry.display(forSelection: CGRect(x: 5000, y: 5000, width: 100, height: 100), in: [main, ext]) == nil)
 }
