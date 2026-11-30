@@ -120,6 +120,7 @@ private final class FailureBox: Sendable {
     var writesVideo = true
     var problems: [String] = []
     var edits: [URL] = []
+    var editedProjects: [UUID?] = []
     private let renderGate = AsyncStream<Void>.makeStream()
     private let compressionGate = AsyncStream<Void>.makeStream()
     private var queue: RenderQueue!
@@ -159,7 +160,10 @@ private final class FailureBox: Sendable {
             settings: settings,
             upload: noUpload,
             onUploaded: { _, _, _ in },
-            edit: { [weak self] url, _ in self?.edits.append(url) },
+            edit: { [weak self] url, projectID, _ in
+                self?.edits.append(url)
+                self?.editedProjects.append(projectID)
+            },
             autoDismissDelay: autoDismissDelay,
             pointerLocation: { offScreen },
             pasteboard: pasteboard,
@@ -342,6 +346,7 @@ private final class FailureBox: Sendable {
     try await Task.sleep(for: .milliseconds(100))
 
     #expect(fixture.edits == [fixture.file])
+    #expect(fixture.editedProjects == [job.project.id])
     #expect(presenter.count == 1)
 }
 

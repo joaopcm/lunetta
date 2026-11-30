@@ -81,9 +81,16 @@ private let archiveBucket = BucketIdentity(endpoint: URL(string: "https://s3.us-
             output: ProjectOutput(file: root.appending(path: "saved/Recording.mp4"), codec: .h264, frameRate: .thirty, capsToUHD: true),
             renderedAt: Date(timeIntervalSinceReferenceDate: 800_000_000)
         )
-        try store.create(project)
+        let folder = try store.create(project)
+        try FileManager.default.copyItem(at: sample, to: folder.appending(path: project.parts[0].screen))
+        try Data().write(to: folder.appending(path: project.parts[0].events))
         try publish(to: project.output.file)
+        try ProjectLink.write(project.id, to: project.output.file)
         return project
+    }
+
+    func sharing(_ project: RecordingProject) -> UploadRecord {
+        UploadRecord(key: "a", link: URL(string: "https://shots.example.com/shots/Rec.mp4")!, date: Date(), bucket: shotsBucket, projectID: project.id)
     }
 
     func editing(
@@ -414,6 +421,49 @@ private struct RenderCrashed: LocalizedError {
         #expect(studio.replacing == [earlier])
         #expect(studio.toasts == ["Link copied"])
         #expect(studio.thumbnail.urls == [shared.output.file])
+    }
+
+    @Test func editingFromHistoryOrTheCardRefusesAMovedFileAndSaysHowToRelinkIt() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let project = try studio.recording()
+        let editing = studio.editing(upload: noUpload, onProblem: { [studio] in studio.problems.append($0) })
+        let screen = try #require(NSScreen.screens.first)
+        try FileManager.default.moveItem(at: project.output.file, to: studio.root.appending(path: "saved/Moved.mp4"))
+
+        editing.edit(studio.sharing(project), on: screen)
+        editing.edit(card: project.output.file, project: project.id, on: screen)
+        editing.edit(card: project.output.file, project: nil, on: screen)
+
+        let moved = "Recording.mp4 has moved or changed since Lunetta saved it, so Lunetta can't open it in the editor. In Finder, open the moved file with Open With > Lunetta to relink it."
+        #expect(await eventually { studio.problems.count == 3 })
+        #expect(studio.problems == [moved, moved, moved])
+        #expect(editing.openEditors.isEmpty)
+    }
+
+    @Test func editingFromHistoryRefusesAFileThatNoLongerLinksToItsProject() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let project = try studio.recording()
+        try ProjectLink.write(UUID(), to: project.output.file)
+        let editing = studio.editing(upload: noUpload, onProblem: { [studio] in studio.problems.append($0) })
+
+        editing.edit(studio.sharing(project), on: try #require(NSScreen.screens.first))
+
+        #expect(studio.problems.count == 1)
+        #expect(studio.problems.first?.hasPrefix("Recording.mp4 has moved or changed since Lunetta saved it") == true)
+    }
+
+    @Test func editingALinkedRecordingFromHistoryOpensItsEditor() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let project = try studio.recording()
+        let editing = studio.editing(upload: noUpload)
+
+        editing.edit(studio.sharing(project), on: try #require(NSScreen.screens.first))
+
+        #expect(await eventually { editing.openEditors.count == 1 })
+        editing.openEditors.forEach { $0.close() }
     }
 
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {

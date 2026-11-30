@@ -48,11 +48,32 @@ final class RecordingEditing {
 
     func edit(_ upload: UploadRecord, on screen: NSScreen) {
         guard let id = upload.projectID else { return }
-        do {
-            edit(project: try store.load(id), on: screen)
-        } catch {
-            onProblem("Lunetta couldn't open \(upload.link.absoluteString) in the editor: \(error.localizedDescription)")
+        edit(linkedProject: id, describedAs: upload.link.absoluteString, on: screen)
+    }
+
+    /// A card without a project shows a file Lunetta didn't record, which opens like one from Finder.
+    func edit(card file: URL, project id: UUID?, on screen: NSScreen) {
+        guard let id else {
+            guard FileManager.default.fileExists(atPath: file.path) else {
+                return onProblem(EditorOpeningError.moved(file: file.lastPathComponent).localizedDescription)
+            }
+            return edit(file: file, on: screen)
         }
+        edit(linkedProject: id, describedAs: file.lastPathComponent, on: screen)
+    }
+
+    /// Only Finder's Open With knows where a moved file went, so the card and History refuse instead of guessing.
+    private func edit(linkedProject id: UUID, describedAs name: String, on screen: NSScreen) {
+        let project: RecordingProject
+        do {
+            project = try store.load(id)
+        } catch {
+            return onProblem("Lunetta couldn't open \(name) in the editor: \(error.localizedDescription)")
+        }
+        guard ProjectLink.read(project.output.file) == id else {
+            return onProblem(EditorOpeningError.moved(file: project.output.file.lastPathComponent).localizedDescription)
+        }
+        edit(project: project, on: screen)
     }
 
     func edit(project: RecordingProject, on screen: NSScreen) {
@@ -107,6 +128,8 @@ final class RecordingEditing {
         }
         return unshared
     }
+
+    var openEditors: [RecordingEditor] { Array(editors.values) }
 
     /// `onClose` runs inside the editor's own window close; free it on the next turn.
     private func closed(_ id: UUID) {

@@ -62,7 +62,7 @@ final class ThumbnailPresenter {
     private let pointerLocation: @MainActor () -> CGPoint
     private let uploadFile: @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture
     private let onUploaded: @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?) -> Void
-    private let editRecording: @MainActor (URL, NSScreen) -> Void
+    private let editRecording: @MainActor (URL, _ projectID: UUID?, NSScreen) -> Void
     private let pasteboard: NSPasteboard
     private let reportProblem: (@MainActor (_ title: String, _ message: String) -> Void)?
     private var observers: [NSObjectProtocol] = []
@@ -75,7 +75,7 @@ final class ThumbnailPresenter {
         settings: LunettaSettings,
         upload: @escaping @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture,
         onUploaded: @escaping @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?) -> Void,
-        edit: @escaping @MainActor (URL, NSScreen) -> Void = { _, _ in },
+        edit: @escaping @MainActor (URL, _ projectID: UUID?, NSScreen) -> Void = { _, _, _ in },
         autoDismissDelay: Duration = .seconds(6),
         pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
         pasteboard: NSPasteboard = .general,
@@ -521,7 +521,7 @@ final class ThumbnailPresenter {
         case .open:
             open(item)
         case .edit:
-            editRecording(item.url, item.screen)
+            editRecording(item.url, item.render?.project.id, item.screen)
         }
         layout()
     }

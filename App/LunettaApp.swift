@@ -105,7 +105,7 @@ final class AppState {
             onUploaded: { [weak self] uploaded, replacedLink, projectID in
                 self?.uploads.announce(uploaded, replacingLink: replacedLink, projectID: projectID)
             },
-            edit: { [weak self] url, screen in self?.editing.edit(file: url, on: screen) }
+            edit: { [weak self] url, projectID, screen in self?.editing.edit(card: url, project: projectID, on: screen) }
         )
         clipboardCompressor = ClipboardCompressor(
             settings: settings,

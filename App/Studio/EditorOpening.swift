@@ -5,6 +5,7 @@ import LunettaCore
 enum EditorOpeningError: LocalizedError, Equatable {
     case noVideo(file: String)
     case unlinkable(file: String, reason: String)
+    case moved(file: String)
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +13,8 @@ enum EditorOpeningError: LocalizedError, Equatable {
             "\(file) has no video track, so Lunetta can't open it in the editor."
         case let .unlinkable(file, reason):
             "Lunetta couldn't link \(file) to a project, so it can't open it in the editor: \(reason). Check that you can write to the file."
+        case let .moved(file):
+            "\(file) has moved or changed since Lunetta saved it, so Lunetta can't open it in the editor. In Finder, open the moved file with Open With > Lunetta to relink it."
         }
     }
 }
