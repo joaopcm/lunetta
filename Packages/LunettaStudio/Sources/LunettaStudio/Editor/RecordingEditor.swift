@@ -53,13 +53,15 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     ) async throws(RenderError) -> RecordingEditor {
         let output = try await ProjectComposition.outputSize(project: project, folder: folder)
         let area = previewArea(for: output, scale: screen.backingScaleFactor, visible: screen.visibleFrame)
-        let contentSize = contentSize(forPreview: area)
-        let previewSize = PixelSize(
-            width: Int(contentSize.width * screen.backingScaleFactor),
-            height: Int(area.height * screen.backingScaleFactor)
-        )
+        let previewSize = compositionSize(for: output, scale: screen.backingScaleFactor, visible: screen.visibleFrame)
         let composition = try await ProjectComposition.makeUntrimmed(project: project, folder: folder, previewSize: previewSize)
-        return RecordingEditor(project: project, composition: composition, contentSize: contentSize, onSave: onSave, onClose: onClose)
+        return RecordingEditor(
+            project: project, composition: composition, contentSize: contentSize(forPreview: area), onSave: onSave, onClose: onClose
+        )
+    }
+
+    static func compositionSize(for output: PixelSize, scale: CGFloat, visible: CGRect) -> PixelSize {
+        RenderSize.fitting(output, inside: PixelSize(width: Int(visible.width * scale), height: Int(visible.height * scale)))
     }
 
     static func contentSize(forPreview preview: CGSize) -> CGSize {

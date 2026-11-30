@@ -393,6 +393,15 @@ private final class Calls {
         #expect(preview.maxY <= editor.window.contentLayoutRect.maxY)
     }
 
+    @Test func thePreviewIsRenderedForTheWholeScreenSoGrowingTheWindowStaysSharp() {
+        let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
+
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 3840, height: 2160), scale: 2, visible: macBookAir) == PixelSize(width: 3024, height: 1700))
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 1280, height: 720), scale: 2, visible: macBookAir) == PixelSize(width: 1280, height: 720), "never upscales")
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 1080, height: 1920), scale: 2, visible: macBookAir) == PixelSize(width: 1062, height: 1890), "a tall recording fits the height")
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 3840, height: 2160), scale: 1, visible: macBookAir) == PixelSize(width: 1512, height: 850), "a non-Retina screen")
+    }
+
     @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {
         let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
 
