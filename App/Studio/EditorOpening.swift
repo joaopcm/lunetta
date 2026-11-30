@@ -22,12 +22,15 @@ enum EditorOpeningError: LocalizedError, Equatable {
 @MainActor
 enum EditorOpening {
     static func project(for file: URL, store: ProjectStore, settings: LunettaSettings, now: Date) async throws -> RecordingProject {
-        guard let id = ProjectLink.read(file), var project = try linkedProject(id, in: store) else {
-            return try await importing(file, into: store, settings: settings, now: now)
+        guard let id = ProjectLink.read(file) else {
+            return try await importing(file, as: UUID(), into: store, settings: settings, now: now)
+        }
+        guard var project = try linkedProject(id, in: store) else {
+            return try await importing(file, as: id, into: store, settings: settings, now: now)
         }
         if isSameFile(project.output.file, file) { return project }
         if ProjectLink.read(project.output.file) == id {
-            return try await importing(file, into: store, settings: settings, now: now)
+            return try await importing(file, as: UUID(), into: store, settings: settings, now: now)
         }
         project.output.file = file
         try store.save(project)
@@ -47,10 +50,13 @@ enum EditorOpening {
         return firstID.isEqual(secondID)
     }
 
-    private static func importing(_ file: URL, into store: ProjectStore, settings: LunettaSettings, now: Date) async throws -> RecordingProject {
+    /// An expired project comes back under its own id, so the upload History keeps for it is still found and goes up again on save.
+    private static func importing(
+        _ file: URL, as id: UUID, into store: ProjectStore, settings: LunettaSettings, now: Date
+    ) async throws -> RecordingProject {
         let part = ProjectPart(screen: "screen-0.mp4", camera: nil, events: "events-0.jsonl", screenStartHostTime: 0, cameraStartHostTime: nil)
         let project = RecordingProject(
-            id: UUID(),
+            id: id,
             createdAt: now,
             mode: .area,
             region: try await pixelBounds(of: file),

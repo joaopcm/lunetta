@@ -78,19 +78,24 @@ import Testing
     #expect(library.store.pendingRenders().isEmpty)
 }
 
-@MainActor @Test func aLinkToAnExpiredProjectImportsAgain() async throws {
+@MainActor @Test func aLinkToAnExpiredProjectImportsAgainUnderItsIDSoItsUploadStillFollows() async throws {
     let library = try Library()
     defer { library.remove() }
     let file = library.file("Old.mp4")
     try await writeScreen(to: file, seconds: 1)
     let expired = UUID()
     try ProjectLink.write(expired, to: file)
+    let history = UploadHistory(file: library.root.appending(path: "upload-history.json"))
+    let bucket = BucketIdentity(endpoint: URL(string: "http://localhost:9000")!, bucket: "shots")
+    history.add(UploadedCapture(key: "shots/Old.mp4", link: URL(string: "https://shots.example.com/shots/Old.mp4")!, bucket: bucket), projectID: expired)
 
     let project = try await EditorOpening.project(for: file, store: library.store, settings: library.settings, now: library.now)
 
-    #expect(project.id != expired)
+    #expect(project.id == expired)
     #expect(project.origin == .imported)
-    #expect(ProjectLink.read(file) == project.id)
+    #expect(try library.store.load(expired) == project)
+    #expect(ProjectLink.read(file) == expired)
+    #expect(history.record(forProject: project.id)?.key == "shots/Old.mp4")
 }
 
 @MainActor @Test func aFileWithoutVideoIsNotImported() async throws {
