@@ -729,6 +729,7 @@ private final class Calls {
         editor.window.setContentSize(RecordingEditor.minimumContentSize)
         editor.window.contentView?.layoutSubtreeIfNeeded()
 
+        #expect(editor.window.contentView?.frame.size == RecordingEditor.minimumContentSize)
         let preview = editor.previewFrame
         #expect(preview.width > 0 && preview.height > 0)
         #expect(editor.timelinePanel.frame.minY >= editor.transport.frame.maxY)

@@ -15,7 +15,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
     private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 2) + Glass.dockSpacing
         + Glass.toolbarHeight + Glass.chromeMargin
-    // Measured on macOS 27: dock 353 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 108-124 pt (two runs) beside 180 pt of chrome.
+    // Measured on macOS 27: dock 353 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 108 pt beside 180 pt of chrome.
     static let minimumContentSize = CGSize(width: 480, height: 320)
     private static let drawerReveal: TimeInterval = 0.2
     private static let drawerEase = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
@@ -47,6 +47,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private var captionHide: Task<Void, Never>?
     private(set) var previewTrailing: NSLayoutConstraint!
     private var inspectorLeading: NSLayoutConstraint!
+    private var inspectorBottom: NSLayoutConstraint!
     private let onSave: (RecordingProject) -> Bool
     private let onClose: () -> Void
     private(set) var playhead: Double
@@ -202,10 +203,10 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         fillHeight.priority = .defaultLow
         previewTrailing = previewArea.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         inspectorLeading = inspector.leadingAnchor.constraint(equalTo: content.trailingAnchor, constant: Glass.chromeMargin)
+        inspectorBottom = inspector.bottomAnchor.constraint(lessThanOrEqualTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin)
         NSLayoutConstraint.activate([
             inspectorLeading,
             inspector.topAnchor.constraint(equalTo: belowTitlebar.topAnchor),
-            inspector.bottomAnchor.constraint(lessThanOrEqualTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin),
             capsule.leadingAnchor.constraint(equalTo: captionHost.leadingAnchor),
             capsule.trailingAnchor.constraint(equalTo: captionHost.trailingAnchor),
             capsule.topAnchor.constraint(equalTo: captionHost.topAnchor),
@@ -384,6 +385,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private func setInspector(open: Bool) {
         let preview: CGFloat = open ? -(ZoomInspector.width + Glass.chromeMargin) : 0
         let inspectorEdge: CGFloat = open ? preview : Glass.chromeMargin
+        inspectorBottom.isActive = open
         guard previewTrailing.constant != preview else { return }
         guard window.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             previewTrailing.constant = preview
