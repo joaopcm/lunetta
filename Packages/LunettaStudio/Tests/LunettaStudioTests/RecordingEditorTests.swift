@@ -405,7 +405,11 @@ private final class Calls {
 
         let preview = editor.previewFrame
         let output = CGFloat(320) / 240
-        #expect(abs(preview.width - preview.height * output) <= 1, "\(preview)")
+        // AppKit rounds each edge to a backing pixel: on CI's 1× screen a preview centred at y 462.5, 375 tall came out
+        // (0, 463, 500, 374), 1 pt short in height but 1.33 pt off when read as width (run 46463220385).
+        let offByWidth = abs(preview.width - preview.height * output)
+        let offByHeight = abs(preview.height - preview.width / output)
+        #expect(min(offByWidth, offByHeight) <= 1, "\(preview)")
         #expect(preview.minX >= 0 && preview.maxX <= size.width)
         #expect(preview.minY >= editor.timelinePanel.frame.maxY)
         #expect(preview.maxY <= editor.window.contentLayoutRect.maxY)
