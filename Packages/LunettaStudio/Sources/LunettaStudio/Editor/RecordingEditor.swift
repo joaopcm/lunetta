@@ -193,11 +193,17 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         finish()
     }
 
+    public func windowDidResize(_ notification: Notification) {
+        guard !window.inLiveResize else { return }
+        refreshFilmstrip()
+    }
+
     public func windowDidEndLiveResize(_ notification: Notification) {
         refreshFilmstrip()
     }
 
     private func refreshFilmstrip() {
+        window.contentView?.layoutSubtreeIfNeeded()
         let laneHeight = TimelinePanel.laneHeight
         let scale = window.backingScaleFactor
         let times = FilmstripLayout.times(

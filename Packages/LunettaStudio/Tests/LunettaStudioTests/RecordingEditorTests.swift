@@ -412,6 +412,20 @@ private final class Calls {
         #expect(!editor.timeline.thumbnails.isEmpty)
     }
 
+    @Test func zoomingTheWindowRefillsTheFilmstripForItsNewWidth() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        try await wait { !editor.timeline.thumbnails.isEmpty }
+        let before = editor.timeline.thumbnails.count
+
+        editor.window.setContentSize(CGSize(width: editor.window.frame.width * 2, height: editor.window.frame.height))
+        try await wait { editor.timeline.thumbnails.count != before }
+
+        #expect(editor.timeline.thumbnails.count > before)
+    }
+
     @Test func aStaleFilmstripNeverReplacesANewerOne() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }
