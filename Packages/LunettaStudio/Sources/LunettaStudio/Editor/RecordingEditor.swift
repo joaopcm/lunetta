@@ -103,7 +103,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         timelinePanel = TimelinePanel(lanes: [timeline])
         filmstrip = Filmstrip(asset: composition.asset, videoComposition: composition.videoComposition)
         outputAspect = CGFloat(composition.outputSize.width) / CGFloat(composition.outputSize.height)
-        window = EditorWindow(contentSize: contentSize)
+        window = EditorWindow(contentSize: contentSize, frameDuration: selection.minimumLength)
         window.title = project.output.file.lastPathComponent
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -117,6 +117,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         window.onPlayPause = { [weak self] in self?.togglePlayback() }
         window.onSave = { [weak self] in self?.save() }
         window.onCancel = { [weak self] in self?.cancel() }
+        window.onStep = { [weak self] in self?.step(by: $0) }
         transport.onPlayPause = { [weak self] in self?.togglePlayback() }
         transport.onSave = { [weak self] in self?.save() }
         timeline.onMoveStart = { [weak self] in self?.moveStart(to: $0) }
@@ -268,6 +269,11 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         pauseAndSeek(to: selection.clampPlayhead(time))
     }
 
+    private func step(by seconds: Double) {
+        let from = isPlaying ? selection.clampPlayhead(playerTime) : playhead
+        pauseAndSeek(to: selection.clampPlayhead(from + seconds))
+    }
+
     private func pauseAndSeek(to time: Double) {
         player.pause()
         playhead = time
@@ -300,20 +306,29 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
 final class EditorWindow: NSWindow {
     private static let space: UInt16 = 49
     private static let escape: UInt16 = 53
+    private static let leftArrow: UInt16 = 123
+    private static let rightArrow: UInt16 = 124
+    private static let directions: [UInt16: Double] = [leftArrow: -1, rightArrow: 1]
 
     var onPlayPause: () -> Void = {}
     var onSave: () -> Void = {}
     var onCancel: () -> Void = {}
+    var onStep: (Double) -> Void = { _ in }
+    private let frameDuration: Double
 
-    init(contentSize: CGSize) {
+    init(contentSize: CGSize, frameDuration: Double) {
+        self.frameDuration = frameDuration
         super.init(contentRect: CGRect(origin: .zero, size: contentSize), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
     }
 
     override func sendEvent(_ event: NSEvent) {
-        guard event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else {
-            return super.sendEvent(event)
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if let direction = Self.directions[event.keyCode], modifiers.isSubset(of: .shift) {
+            return onStep(direction * (modifiers == .shift ? 1 : frameDuration))
         }
+        guard modifiers.isEmpty else { return super.sendEvent(event) }
         switch event.keyCode {
         case Self.space: if !event.isARepeat { onPlayPause() }
         case Self.escape: onCancel()

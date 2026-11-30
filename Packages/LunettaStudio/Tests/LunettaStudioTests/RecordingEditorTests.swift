@@ -427,6 +427,47 @@ private final class Calls {
         #expect(delivered == [1])
     }
 
+    @Test func arrowsStepOneFrameAndShiftArrowsOneSecond() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let frame = 1 / Double(editor.selection.frameRate.rawValue)
+        editor.timeline.onScrub(1)
+
+        editor.window.sendEvent(try key("\u{F703}", keyCode: 124, in: editor.window))
+        #expect(abs(editor.playhead - (1 + frame)) < 1e-9)
+        editor.window.sendEvent(try key("\u{F702}", keyCode: 123, modifiers: .shift, in: editor.window))
+        #expect(abs(editor.playhead - frame) < 1e-9)
+    }
+
+    @Test func steppingStopsAtTheTrimHandles() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.timeline.onMoveStart(1)
+        editor.timeline.onMoveEnd(3)
+
+        editor.window.sendEvent(try key("\u{F703}", keyCode: 124, modifiers: .shift, in: editor.window))
+        #expect(editor.playhead == editor.selection.clampPlayhead(4))
+        editor.timeline.onScrub(1)
+        editor.window.sendEvent(try key("\u{F702}", keyCode: 123, in: editor.window))
+        #expect(editor.playhead == 1)
+    }
+
+    @Test func steppingWhilePlayingPausesFirst() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+        editor.window.sendEvent(try key("\u{F703}", keyCode: 124, in: editor.window))
+
+        #expect(!editor.isPlaying)
+    }
+
     @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {
         let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
 
