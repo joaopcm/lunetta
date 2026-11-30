@@ -55,6 +55,20 @@ struct ZoomPathTests {
         #expect(after.insetBy(dx: 0.15 * after.width - 1e-3, dy: 0).contains(CGPoint(x: 0.7, y: 0.5)))
     }
 
+    @Test func aPointerOutsideTheViewDoesNotMoveTheSpot() {
+        let path = ZoomPath(zooms: [segment(start: 0, end: 10, level: 2, spot: CGPoint(x: 0.25, y: 0.5))], duration: 600, frameRate: .sixty) { _ in
+            scene(pointer: CGPoint(x: 950, y: 250))
+        }
+        for t in [0.6, 2, 9] { #expect(path.visibleRect(at: t).midX.isClose(to: 0.25), "t=\(t) \(path.visibleRect(at: t))") }
+    }
+
+    @Test func onceThePointerEntersTheViewItPansAsBefore() {
+        let path = ZoomPath(zooms: [segment(start: 0, end: 10, level: 2, spot: CGPoint(x: 0.25, y: 0.5))], duration: 600, frameRate: .sixty) { t in
+            scene(pointer: CGPoint(x: t < 2 ? 950 : t < 4 ? 300 : 480, y: 250))
+        }
+        #expect(path.visibleRect(at: 7).midX > path.visibleRect(at: 3).midX)
+    }
+
     @Test func theRectNeverLeavesTheRegion() {
         let path = ZoomPath(zooms: [segment(start: 0, end: 10, level: 3, spot: CGPoint(x: 0.99, y: 0.01))], duration: 600, frameRate: .sixty) { _ in
             scene(pointer: CGPoint(x: 1000, y: 0))
@@ -88,7 +102,7 @@ struct ZoomPathTests {
 
     @Test func aMissingPointerHoldsTheLastCentre() {
         let path = ZoomPath(zooms: [segment(start: 0, end: 10, level: 2, spot: CGPoint(x: 0.3, y: 0.5))], duration: 600, frameRate: .sixty) { t in
-            scene(pointer: t < 3 ? CGPoint(x: 700, y: 250) : nil)
+            scene(pointer: t < 1 ? CGPoint(x: 300, y: 250) : t < 3 ? CGPoint(x: 700, y: 250) : nil)
         }
         #expect(path.visibleRect(at: 6).midX.isClose(to: path.visibleRect(at: 9).midX))
         #expect(path.visibleRect(at: 6).midX > 0.3)

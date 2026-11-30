@@ -108,13 +108,17 @@ public struct ZoomPath: Sendable {
             let inner = size / 2 - tuning.edgeMargin * size
             var centre = target
             var velocity = CGPoint.zero
+            var pointerHasEnteredView = false
             let steps = Int(((zoom.end - zoom.start) / step).rounded(.up))
             centres.reserveCapacity(steps + 1)
             for k in stride(from: 1, through: steps, by: 1) {
                 if let pointer = scene(zoom.start + Double(k) * step).normalizedPointer {
-                    target.x += overshoot(of: pointer.x, around: target.x, halfWidth: inner)
-                    target.y += overshoot(of: pointer.y, around: target.y, halfWidth: inner)
-                    target = clampedCentre(target, size: size)
+                    pointerHasEnteredView = pointerHasEnteredView || rect(centre: centre, size: size).containsInclusive(pointer)
+                    if pointerHasEnteredView {
+                        target.x += overshoot(of: pointer.x, around: target.x, halfWidth: inner)
+                        target.y += overshoot(of: pointer.y, around: target.y, halfWidth: inner)
+                        target = clampedCentre(target, size: size)
+                    }
                 }
                 spring(&centre.x, &velocity.x, toward: target.x, omega: omega, dt: step)
                 spring(&centre.y, &velocity.y, toward: target.y, omega: omega, dt: step)
@@ -161,6 +165,12 @@ public struct ZoomPath: Sendable {
         let eased = u * u * (3 - 2 * u)
         let size = a.width * (1 - eased) + b.width * eased
         return rect(centre: lerp(CGPoint(x: a.midX, y: a.midY), CGPoint(x: b.midX, y: b.midY), eased), size: size)
+    }
+}
+
+private extension CGRect {
+    func containsInclusive(_ point: CGPoint) -> Bool {
+        (minX...maxX).contains(point.x) && (minY...maxY).contains(point.y)
     }
 }
 
