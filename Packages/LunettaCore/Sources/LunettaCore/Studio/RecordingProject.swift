@@ -66,7 +66,7 @@ public enum ProjectError: LocalizedError, Equatable {
 }
 
 public struct RecordingProject: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public var schemaVersion: Int
     public var id: UUID
@@ -82,6 +82,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
     public var editedAt: Date?
     public var trim: ClosedRange<Double>?
     public var origin: ProjectOrigin
+    public var zooms: [ZoomSegment]
 
     public init(
         schemaVersion: Int = RecordingProject.currentSchemaVersion,
@@ -97,7 +98,8 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         renderFailedAt: Date? = nil,
         editedAt: Date? = nil,
         trim: ClosedRange<Double>? = nil,
-        origin: ProjectOrigin = .recorded
+        origin: ProjectOrigin = .recorded,
+        zooms: [ZoomSegment] = []
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -113,6 +115,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         self.editedAt = editedAt
         self.trim = trim
         self.origin = origin
+        self.zooms = zooms
     }
 
     public init(from decoder: any Decoder) throws {
@@ -131,6 +134,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         editedAt = try container.decodeIfPresent(Date.self, forKey: .editedAt)
         trim = try container.decodeIfPresent(ClosedRange<Double>.self, forKey: .trim)
         origin = try container.decodeIfPresent(ProjectOrigin.self, forKey: .origin) ?? .recorded
+        zooms = try container.decodeIfPresent([ZoomSegment].self, forKey: .zooms) ?? []
     }
 
     public static func decode(_ data: Data, file: String) throws(ProjectError) -> RecordingProject {
