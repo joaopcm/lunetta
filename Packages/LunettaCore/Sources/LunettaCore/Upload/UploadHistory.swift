@@ -6,14 +6,16 @@ public struct UploadRecord: Codable, Equatable, Identifiable, Sendable {
     public let link: URL
     public let date: Date
     public let bucket: BucketIdentity?
+    public let projectID: UUID?
 
     public var id: String { key }
 
-    public init(key: String, link: URL, date: Date, bucket: BucketIdentity?) {
+    public init(key: String, link: URL, date: Date, bucket: BucketIdentity?, projectID: UUID? = nil) {
         self.key = key
         self.link = link
         self.date = date
         self.bucket = bucket
+        self.projectID = projectID
     }
 }
 
@@ -40,11 +42,15 @@ public final class UploadHistory {
         }
     }
 
-    public func add(_ uploaded: UploadedCapture, at date: Date = Date()) {
+    public func add(_ uploaded: UploadedCapture, projectID: UUID? = nil, at date: Date = Date()) {
         records.removeAll { $0.key == uploaded.key }
-        records.append(UploadRecord(key: uploaded.key, link: uploaded.link, date: date, bucket: uploaded.bucket))
+        records.append(UploadRecord(key: uploaded.key, link: uploaded.link, date: date, bucket: uploaded.bucket, projectID: projectID))
         records.sort { $0.date > $1.date }
         save()
+    }
+
+    public func record(forProject id: UUID) -> UploadRecord? {
+        records.first { $0.projectID == id }
     }
 
     public func delete(_ record: UploadRecord, deleteObject: (UploadRecord) async throws -> Void) async {

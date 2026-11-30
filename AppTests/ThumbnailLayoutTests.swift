@@ -55,7 +55,7 @@ import Testing
 @MainActor @Test func showDropsOldestWhenTheColumnWouldOverflow() throws {
     let screen = try #require(NSScreen.main)
     let settings = LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory)
-    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _ in }, pointerLocation: { CGPoint(x: screen.frame.midX, y: screen.frame.midY) })
+    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _ in }, pointerLocation: { CGPoint(x: screen.frame.midX, y: screen.frame.midY) })
     let width = CGFloat(LunettaSettings.defaultThumbnailWidth)
     let visible = screen.visibleFrame
     let moreThanFit = Int(visible.height / ThumbnailPresenter.size(width: width).height) + 2
@@ -77,7 +77,7 @@ import Testing
 @MainActor @Test func growingTheCardsDropsOldestWhenTheColumnWouldOverflow() async throws {
     let screen = try #require(NSScreen.main)
     let settings = LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory)
-    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _ in }, pointerLocation: { CGPoint(x: screen.frame.midX, y: screen.frame.midY) })
+    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _ in }, pointerLocation: { CGPoint(x: screen.frame.midX, y: screen.frame.midY) })
     let widest = LunettaSettings.thumbnailWidthRange.upperBound
     let fit = ThumbnailPresenter.columnCapacity(in: screen.visibleFrame, width: LunettaSettings.defaultThumbnailWidth)
     let fitWhenWidest = ThumbnailPresenter.columnCapacity(in: screen.visibleFrame, width: widest)
@@ -102,7 +102,7 @@ import Testing
 @MainActor @Test func changingTheCornerMovesAVisibleThumbnailWithoutAnyDefaultsNotification() async throws {
     let screen = try #require(NSScreen.main)
     let settings = LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory)
-    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _ in }, pointerLocation: { CGPoint(x: screen.frame.midX, y: screen.frame.midY) })
+    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _ in }, pointerLocation: { CGPoint(x: screen.frame.midX, y: screen.frame.midY) })
     let file = try writePNG()
     defer { try? FileManager.default.removeItem(at: file) }
     presenter.show(file)

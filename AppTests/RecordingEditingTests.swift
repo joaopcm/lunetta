@@ -1,0 +1,208 @@
+import AppKit
+import LunettaCore
+import Testing
+@testable import Lunetta
+
+private let shotsBucket = BucketIdentity(endpoint: URL(string: "http://localhost:9000")!, bucket: "shots")
+private let archiveBucket = BucketIdentity(endpoint: URL(string: "https://s3.us-west-2.amazonaws.com")!, bucket: "archive")
+
+/// A render queue whose renders read the saved project, as the render service does, and publish a real video to its output.
+@MainActor private final class Studio {
+    let root = FileManager.default.temporaryDirectory.appending(path: "LunettaRecordingEditing-\(UUID().uuidString)")
+    let settings = LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory)
+    let store: ProjectStore
+    let history: UploadHistory
+    var renderedTrims: [ClosedRange<Double>?] = []
+    var replacing: [UploadedCapture?] = []
+    var toasts: [String] = []
+    var copiedLinks: [String] = []
+    private(set) var queue: RenderQueue!
+    private(set) var thumbnail: ThumbnailPresenter!
+
+    init() async throws {
+        store = ProjectStore(root: root.appending(path: "Projects"))
+        history = UploadHistory(file: root.appending(path: "upload-history.json"))
+        let sample = root.appending(path: "sample.mp4")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try await writeScreen(to: sample, seconds: 1)
+        let store = store
+        queue = RenderQueue(store: store, settings: settings, render: { [weak self] folder, _ in
+            let project = try store.load(try #require(UUID(uuidString: folder.lastPathComponent)))
+            self?.renderedTrims.append(project.trim)
+            try FileManager.default.createDirectory(at: project.output.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(contentsOf: sample).write(to: project.output.file, options: .atomic)
+        })
+    }
+
+    func recording() throws -> RecordingProject {
+        let project = RecordingProject(
+            id: UUID(),
+            createdAt: Date(),
+            mode: .area,
+            region: CGRect(x: 0, y: 0, width: 64, height: 48),
+            windowID: nil,
+            parts: [ProjectPart(screen: "part-1.screen.mp4", camera: nil, events: "part-1.events.jsonl", screenStartHostTime: 1000, cameraStartHostTime: nil)],
+            overlays: ProjectOverlays(clicks: false, keys: false, camera: false, clickColorHex: "#FF0000", cameraMirrored: false),
+            output: ProjectOutput(file: root.appending(path: "saved/Recording.mp4"), codec: .h264, frameRate: .thirty, capsToUHD: true),
+            renderedAt: Date(timeIntervalSinceReferenceDate: 800_000_000)
+        )
+        try store.create(project)
+        return project
+    }
+
+    func editing(upload: @escaping @MainActor (URL, UploadedCapture?) async throws -> UploadedCapture) -> RecordingEditing {
+        let announcer = UploadAnnouncer(
+            history: history,
+            copyLink: { [weak self] in self?.copiedLinks.append($0) },
+            toast: { [weak self] in self?.toasts.append($0) }
+        )
+        thumbnail = ThumbnailPresenter(
+            settings: settings,
+            upload: upload,
+            onUploaded: { announcer.announce($0, replacing: $1, projectID: $2) },
+            pointerLocation: { offScreen }
+        )
+        return RecordingEditing(store: store, queue: queue, thumbnail: thumbnail, history: history, settings: settings, onProblem: {
+            Issue.record("unexpected problem: \($0)")
+        })
+    }
+
+    func uploadingTo(_ bucket: BucketIdentity, key: String) -> @MainActor (URL, UploadedCapture?) async throws -> UploadedCapture {
+        { [weak self] _, earlier in
+            self?.replacing.append(earlier)
+            return UploadedCapture(key: key, link: URL(string: "https://\(bucket.bucket).example.com/\(key)")!, bucket: bucket)
+        }
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: root)
+    }
+}
+
+/// The card, its render and its upload each finish in their own tasks; give them turns until `condition` holds.
+@MainActor private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
+    for _ in 0..<200 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return false
+}
+
+@MainActor @Suite struct RecordingEditingTests {
+    @Test func savingRendersIntoTheSameFile() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        var project = try studio.recording()
+        let editing = studio.editing(upload: noUpload)
+
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+
+        let stored = try studio.store.load(project.id)
+        #expect(stored.trim == 0.2...0.8)
+        #expect(stored.renderedAt == nil)
+        #expect(job.project.output.file == project.output.file)
+        await job.finished()
+        #expect(job.phase == .done(nil))
+        #expect(studio.renderedTrims == [0.2...0.8])
+        #expect(try studio.store.load(project.id).renderedAt != nil)
+    }
+
+    @Test func savingAnUploadedRecordingUploadsAgainBehindTheSameKey() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        var project = try studio.recording()
+        let earlier = UploadedCapture(key: "shots/Rec.mp4", link: URL(string: "https://shots.example.com/shots/Rec.mp4")!, bucket: shotsBucket)
+        studio.history.add(earlier, projectID: project.id)
+        let editing = studio.editing(upload: studio.uploadingTo(shotsBucket, key: "shots/Rec.mp4"))
+
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+        await job.finished()
+
+        #expect(await eventually { studio.toasts.count == 1 })
+        #expect(studio.replacing == [earlier])
+        #expect(studio.toasts == ["Link copied"])
+        #expect(studio.copiedLinks == ["https://shots.example.com/shots/Rec.mp4"])
+        #expect(studio.history.records.map(\.key) == ["shots/Rec.mp4"])
+    }
+
+    @Test func savingANeverUploadedRecordingDoesntUpload() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.settings.uploadAfterCapture = true
+        var project = try studio.recording()
+        let editing = studio.editing(upload: noUpload)
+
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+        await job.finished()
+
+        #expect(await eventually { studio.thumbnail.count == 1 })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(studio.toasts.isEmpty)
+    }
+
+    @Test func aSecondSaveRendersAfterTheFirstAndWins() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        var project = try studio.recording()
+        let editing = studio.editing(upload: noUpload)
+
+        project.trim = 0.1...0.9
+        let first = try #require(editing.save(project))
+        project.trim = 0.3...0.6
+        let second = try #require(editing.save(project))
+        await second.finished()
+
+        #expect(first.phase == .done(nil))
+        #expect(second.phase == .done(nil))
+        #expect(studio.renderedTrims.last == 0.3...0.6)
+        let stored = try studio.store.load(project.id)
+        #expect(stored.trim == 0.3...0.6)
+        #expect(stored.renderedAt != nil)
+    }
+
+    @Test func savingWithTheCardStillOpenFollowsTheRenderOnThatCardAndReplacesItsUpload() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.settings.uploadAfterCapture = true
+        var project = try studio.recording()
+        let editing = studio.editing(upload: studio.uploadingTo(shotsBucket, key: "shots/Rec.mp4"))
+        let capture = studio.queue.enqueue(project)
+        let firstFrame = try image(width: 48, height: 32, opaque: CGRect(x: 0, y: 0, width: 48, height: 32))
+        studio.thumbnail.show(project.output.file, precomputedThumbnail: firstFrame, render: capture)
+        await capture.finished()
+        #expect(await eventually { studio.toasts.count == 1 })
+
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+        #expect(studio.thumbnail.count == 1)
+        await job.finished()
+
+        #expect(await eventually { studio.toasts.count == 2 })
+        #expect(studio.thumbnail.count == 1)
+        #expect(studio.replacing.map { $0?.key } == [nil, "shots/Rec.mp4"])
+        #expect(studio.toasts == ["Link copied", "Link copied"])
+    }
+
+    @Test func reuploadingToAnotherBucketReportsTheNewLink() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        var project = try studio.recording()
+        let earlier = UploadedCapture(key: "shots/Rec.mp4", link: URL(string: "https://shots.example.com/shots/Rec.mp4")!, bucket: shotsBucket)
+        studio.history.add(earlier, projectID: project.id, at: Date(timeIntervalSince1970: 100))
+        let editing = studio.editing(upload: studio.uploadingTo(archiveBucket, key: "archive/New.mp4"))
+
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+        await job.finished()
+
+        #expect(await eventually { studio.toasts.count == 1 })
+        #expect(studio.replacing == [earlier])
+        #expect(studio.toasts == ["Link changed: https://archive.example.com/archive/New.mp4 copied"])
+        #expect(studio.copiedLinks == ["https://archive.example.com/archive/New.mp4"])
+        #expect(studio.history.records.map(\.key) == ["archive/New.mp4", "shots/Rec.mp4"])
+        #expect(studio.history.record(forProject: project.id)?.bucket == archiveBucket)
+    }
+}

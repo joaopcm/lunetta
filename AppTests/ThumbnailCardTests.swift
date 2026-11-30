@@ -157,7 +157,7 @@ private final class FailureBox: Sendable {
         ThumbnailPresenter(
             settings: settings,
             upload: noUpload,
-            onUploaded: { _ in },
+            onUploaded: { _, _, _ in },
             autoDismissDelay: autoDismissDelay,
             pointerLocation: { offScreen },
             pasteboard: pasteboard,
@@ -166,7 +166,7 @@ private final class FailureBox: Sendable {
     }
 
     func presenter(upload: @escaping @MainActor (URL, UploadedCapture?) async throws -> UploadedCapture) -> ThumbnailPresenter {
-        ThumbnailPresenter(settings: settings, upload: upload, onUploaded: { _ in }, pointerLocation: { offScreen }, pasteboard: pasteboard)
+        ThumbnailPresenter(settings: settings, upload: upload, onUploaded: { _, _, _ in }, pointerLocation: { offScreen }, pasteboard: pasteboard)
     }
 
     func record() throws -> RenderJob {

@@ -61,6 +61,19 @@ final class AppState {
     private let shutterSound = ShutterSound()
     private let projects = ProjectStore(root: URL.applicationSupportDirectory.appending(path: "Lunetta/Projects"))
     private lazy var renders = RenderQueue(store: projects, settings: settings)
+    lazy var editing = RecordingEditing(
+        store: projects,
+        queue: renders,
+        thumbnail: thumbnail,
+        history: history,
+        settings: settings,
+        onProblem: { [unowned self] in toast.show($0) }
+    )
+    private lazy var uploads = UploadAnnouncer(
+        history: history,
+        copyLink: { try NSPasteboard.general.copyText($0) },
+        toast: { [unowned self] in toast.show($0) }
+    )
 
     init() {
         #if DEBUG
@@ -72,15 +85,8 @@ final class AppState {
                 guard let self else { throw UploadError.notConfigured }
                 return try await self.bucket.upload(url, replacing: earlier)
             },
-            onUploaded: { [weak self] uploaded in
-                guard let self else { return }
-                self.history.add(uploaded)
-                do {
-                    try NSPasteboard.general.copyText(uploaded.link.absoluteString)
-                    self.toast.show("Link copied")
-                } catch {
-                    self.toast.show("Uploaded, but the clipboard refused the link: \(error.localizedDescription)")
-                }
+            onUploaded: { [weak self] uploaded, replaced, projectID in
+                self?.uploads.announce(uploaded, replacing: replaced, projectID: projectID)
             }
         )
         clipboardCompressor = ClipboardCompressor(

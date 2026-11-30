@@ -126,7 +126,7 @@ final class RenderQueue {
             job.move(to: .queued)
             return
         } catch {
-            markFailed(job.project)
+            if !isSuperseded(job) { markFailed(job.project) }
             job.move(to: .failed(error.localizedDescription))
             return
         }
@@ -136,7 +136,7 @@ final class RenderQueue {
         rendered.renderedAt = Date()
         rendered.renderFailedAt = nil
         do {
-            try store.save(rendered)
+            if !isSuperseded(job) { try store.save(rendered) }
         } catch {
             job.move(to: .failed(
                 "Rendered \(file.lastPathComponent), but couldn't mark its project as rendered, so it renders again at next launch: \(error.localizedDescription)"
@@ -165,6 +165,12 @@ final class RenderQueue {
         } catch {
             job.linkFailure = error.localizedDescription
         }
+    }
+
+    /// A newer save of the same project waits behind this job. Saving this job's copy would undo that save, so the
+    /// waiting job, which renders the newer save, marks the project instead.
+    private func isSuperseded(_ job: RenderJob) -> Bool {
+        waiting.contains { $0.project.id == job.project.id }
     }
 
     /// The mark only decides whether the next launch announces this failure again; if it can't be saved, it announces again.

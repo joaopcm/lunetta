@@ -60,7 +60,7 @@ final class ThumbnailPresenter {
     private var isRunningModal = false
     private let pointerLocation: @MainActor () -> CGPoint
     private let uploadFile: @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture
-    private let onUploaded: @MainActor (UploadedCapture) -> Void
+    private let onUploaded: @MainActor (UploadedCapture, _ replaced: UploadedCapture?, _ projectID: UUID?) -> Void
     private let pasteboard: NSPasteboard
     private let reportProblem: (@MainActor (_ title: String, _ message: String) -> Void)?
     private var observers: [NSObjectProtocol] = []
@@ -72,7 +72,7 @@ final class ThumbnailPresenter {
     init(
         settings: LunettaSettings,
         upload: @escaping @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture,
-        onUploaded: @escaping @MainActor (UploadedCapture) -> Void,
+        onUploaded: @escaping @MainActor (UploadedCapture, _ replaced: UploadedCapture?, _ projectID: UUID?) -> Void,
         autoDismissDelay: Duration = .seconds(6),
         pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
         pasteboard: NSPasteboard = .general,
@@ -126,6 +126,21 @@ final class ThumbnailPresenter {
         show(url, precomputedThumbnail: precomputedThumbnail, pending: .render(render), isCapture: true)
     }
 
+    /// An edit isn't a new capture, so upload after capture leaves it alone; a link already out gets the new bytes.
+    func rerender(_ url: URL, job: RenderJob, uploadedAs: UploadedCapture?) {
+        guard let item = items.first(where: { $0.url == url }) else {
+            return show(url, precomputedThumbnail: nil, pending: .rerender(job, uploadedAs: uploadedAs), isCapture: false)
+        }
+        rerender(job, on: item, uploadedAs: uploadedAs)
+    }
+
+    private func rerender(_ job: RenderJob, on item: ThumbnailItem, uploadedAs: UploadedCapture?) {
+        item.uploaded = item.uploaded ?? uploadedAs
+        item.rendersAnEdit = true
+        item.render = job
+        follow(job, on: item)
+    }
+
     private func show(_ url: URL, precomputedThumbnail: CGImage?, pending: PendingFile?, isCapture: Bool) {
         let screen = NSScreen.screens.first { $0.frame.contains(pointerLocation()) } ?? NSScreen.main
         guard let screen else { return }
@@ -142,7 +157,7 @@ final class ThumbnailPresenter {
         }
         Task {
             do {
-                if case let .render(job) = pending {
+                if let job = pending?.render {
                     await job.finished()
                     if case let .failed(reason) = job.phase {
                         return showError("Lunetta couldn't render the recording", message: reason)
@@ -183,6 +198,8 @@ final class ThumbnailPresenter {
         case let .render(job):
             item.render = job
             follow(job, on: item)
+        case let .rerender(job, uploadedAs):
+            rerender(job, on: item, uploadedAs: uploadedAs)
         case nil:
             guard isCapture, settings.uploadAfterCapture else { break }
             upload(item, closingCard: false)
@@ -211,6 +228,7 @@ final class ThumbnailPresenter {
     /// stops here and waits for Try Again. The chain keeps the item alive until the job ends, so a card closed mid-render
     /// still reports a failure and still uploads after capture.
     private func follow(_ job: RenderJob, on item: ThumbnailItem) {
+        guard item.render === job else { return }
         switch job.phase {
         case .queued:
             item.status = .working("Rendering")
@@ -233,7 +251,8 @@ final class ThumbnailPresenter {
             if let failure = job.linkFailure {
                 showError("Lunetta couldn't link the recording to its project", message: failure)
             }
-            return releaseWaitingActions(of: item, isCapture: true)
+            uploadAgainIfShared(item)
+            return releaseWaitingActions(of: item, isCapture: !item.rendersAnEdit)
         case let .failed(reason):
             item.status = .failed("Couldn't render")
             item.view.isFileReady = false
@@ -521,12 +540,13 @@ final class ThumbnailPresenter {
         refreshHover()
         Task {
             do {
-                let uploaded = try await uploadFile(item.url, item.uploaded)
+                let replaced = item.uploaded
+                let uploaded = try await uploadFile(item.url, replaced)
                 item.uploaded = uploaded
                 item.isUploading = false
                 if closingCard { remove(item) }
                 layout()
-                onUploaded(uploaded)
+                onUploaded(uploaded, replaced, item.render?.project.id)
                 if item.uploadAgainWhenDone {
                     item.uploadAgainWhenDone = false
                     upload(item, closingCard: false)
@@ -540,10 +560,14 @@ final class ThumbnailPresenter {
         }
     }
 
-    /// An uploaded capture's link is already out, so saving annotations puts the new bytes behind that same link.
     func annotationsSaved(to url: URL, _ image: CGImage) {
         guard let item = items.first(where: { $0.url == url }) else { return }
         item.reloadThumbnail(from: image)
+        uploadAgainIfShared(item)
+    }
+
+    /// An uploaded capture's link is already out, so new bytes, from saved annotations or an edit, go up behind that same link.
+    private func uploadAgainIfShared(_ item: ThumbnailItem) {
         if item.isUploading {
             item.uploadAgainWhenDone = true
         } else if item.uploaded != nil {
@@ -664,6 +688,14 @@ final class ThumbnailPresenter {
 private enum PendingFile {
     case compression(PendingCompression)
     case render(RenderJob)
+    case rerender(RenderJob, uploadedAs: UploadedCapture?)
+
+    var render: RenderJob? {
+        switch self {
+        case let .render(job), let .rerender(job, _): job
+        case .compression: nil
+        }
+    }
 }
 
 @MainActor
@@ -686,6 +718,7 @@ private final class ThumbnailItem {
         didSet { view.status = status }
     }
     var render: RenderJob?
+    var rendersAnEdit = false
     var sawCompression = false
     /// Pressed while the file was being rendered or compressed; they run on the final file.
     var actionsWhenFileIsReady: [ThumbnailView.Action] = []

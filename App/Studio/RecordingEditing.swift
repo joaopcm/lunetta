@@ -1,0 +1,95 @@
+import AppKit
+import LunettaCore
+import LunettaStudio
+
+@MainActor
+final class RecordingEditing {
+    private let store: ProjectStore
+    private let queue: RenderQueue
+    private let thumbnail: ThumbnailPresenter
+    private let history: UploadHistory
+    private let settings: LunettaSettings
+    private let onProblem: @MainActor (String) -> Void
+    private var editors: [UUID: RecordingEditor] = [:]
+    private var opening: Set<UUID> = []
+
+    init(
+        store: ProjectStore,
+        queue: RenderQueue,
+        thumbnail: ThumbnailPresenter,
+        history: UploadHistory,
+        settings: LunettaSettings,
+        onProblem: @escaping @MainActor (String) -> Void
+    ) {
+        self.store = store
+        self.queue = queue
+        self.thumbnail = thumbnail
+        self.history = history
+        self.settings = settings
+        self.onProblem = onProblem
+    }
+
+    func edit(file: URL, on screen: NSScreen) {
+        Task {
+            do {
+                let project = try await EditorOpening.project(for: file, store: store, settings: settings, now: Date())
+                edit(project: project, on: screen)
+            } catch let error as EditorOpeningError {
+                onProblem(error.localizedDescription)
+            } catch {
+                onProblem("Lunetta couldn't open \(file.lastPathComponent) in the editor: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func edit(project: RecordingProject, on screen: NSScreen) {
+        if let open = editors[project.id] { return open.show(on: screen) }
+        guard opening.insert(project.id).inserted else { return }
+        Task {
+            defer { opening.remove(project.id) }
+            do {
+                let editor = try await RecordingEditor.open(
+                    project: project,
+                    folder: store.folder(for: project.id),
+                    on: screen,
+                    onSave: { [weak self] in self?.save($0) },
+                    onClose: { [weak self] in self?.closed(project.id) }
+                )
+                editors[project.id] = editor
+                editor.show(on: screen)
+            } catch {
+                onProblem("Lunetta couldn't open \(project.output.file.lastPathComponent) in the editor: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @discardableResult
+    func save(_ edited: RecordingProject) -> RenderJob? {
+        var project = edited
+        project.renderedAt = nil
+        project.renderFailedAt = nil
+        do {
+            try store.save(project)
+        } catch {
+            onProblem("Lunetta couldn't save the trim of \(project.output.file.lastPathComponent): \(error.localizedDescription)")
+            return nil
+        }
+        let job = queue.enqueue(project)
+        thumbnail.rerender(project.output.file, job: job, uploadedAs: uploaded(project))
+        editors[project.id]?.close()
+        return job
+    }
+
+    /// A record gets its project from `UploadHistory.add(_:projectID:)`, which always records the bucket; only a
+    /// hand-edited history has one without, and that doesn't go up again.
+    private func uploaded(_ project: RecordingProject) -> UploadedCapture? {
+        guard let record = history.record(forProject: project.id), let bucket = record.bucket else { return nil }
+        return UploadedCapture(key: record.key, link: record.link, bucket: bucket)
+    }
+
+    /// `onClose` runs inside the editor's own window close; free it on the next turn.
+    private func closed(_ id: UUID) {
+        guard let editor = editors.removeValue(forKey: id) else { return }
+        DispatchQueue.main.async { withExtendedLifetime(editor) {} }
+    }
+}

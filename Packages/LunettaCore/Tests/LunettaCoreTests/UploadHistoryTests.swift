@@ -164,3 +164,37 @@ private struct DeleteRefused: Error, LocalizedError {
     #expect(history.records.map(\.key) == ["lunetta/a.png"])
     #expect(try Data(contentsOf: file) == Data("not json".utf8))
 }
+
+@MainActor @Test func historyKeepsTheProjectOfAnUpload() {
+    let file = temporaryHistoryFile()
+    let history = UploadHistory(file: file)
+    let project = UUID()
+    history.add(uploaded("a"), projectID: project, at: Date(timeIntervalSince1970: 100))
+    history.add(uploaded("b"), projectID: project, at: Date(timeIntervalSince1970: 200))
+    history.add(uploaded("c"), projectID: nil, at: Date(timeIntervalSince1970: 300))
+
+    #expect(history.record(forProject: project)?.key == "lunetta/b.png")
+    #expect(history.records.map(\.projectID) == [nil, project, project])
+    #expect(UploadHistory(file: file).record(forProject: project)?.key == "lunetta/b.png")
+    #expect(history.record(forProject: UUID()) == nil)
+}
+
+@MainActor @Test func anOlderHistoryFileWithoutProjectsStillLoads() throws {
+    let file = temporaryHistoryFile()
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(#"""
+    [{"key":"lunetta/old.png","link":"https://shots.example.com/lunetta/old.png","date":100,
+      "bucket":{"endpoint":"http://localhost:9000","bucket":"shots"}}]
+    """#.utf8).write(to: file)
+
+    let history = UploadHistory(file: file)
+
+    #expect(history.error == nil)
+    #expect(history.records == [UploadRecord(
+        key: "lunetta/old.png",
+        link: URL(string: "https://shots.example.com/lunetta/old.png")!,
+        date: Date(timeIntervalSinceReferenceDate: 100),
+        bucket: shotsBucket,
+        projectID: nil
+    )])
+}
