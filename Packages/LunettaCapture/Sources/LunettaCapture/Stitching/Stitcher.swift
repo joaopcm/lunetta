@@ -115,6 +115,7 @@ public final class Stitcher {
     private var committedRows = 0
     private var lastShift = 0
     private var reachedHeightLimit = false
+    private var thumbnailCache = ThumbnailCache(sampling: ThumbnailSampling(width: 0, sourceWidth: 0))
     private(set) var floatingZone = 0
     private(set) var rowComparisons = 0
     var referenceTop: Int { reference.top }
@@ -194,9 +195,42 @@ public final class Stitcher {
         makeImage(rows: 0..<height)
     }
 
-    public func tail(maxRows: Int) -> CGImage? {
-        let height = height
-        return makeImage(rows: max(0, height - maxRows)..<height)
+    /// The image so far scaled down to `width` pixels across (never up), keeping its newest `maxHeight` rows. Each pixel
+    /// averages up to 4x4 samples over the pixels it covers. Rows over committed content never change, so they are
+    /// sampled once; each call samples only the rest, about a frame's height scaled down.
+    public func thumbnail(width: Int, maxHeight: Int) -> CGImage? {
+        let sourceHeight = height
+        let width = min(width, bands.columns.count)
+        guard width > 0, maxHeight > 0, sourceHeight > 0 else { return nil }
+        if thumbnailCache.sampling.width != width || thumbnailCache.sampling.sourceWidth != bands.columns.count {
+            thumbnailCache = ThumbnailCache(sampling: ThumbnailSampling(width: width, sourceWidth: bands.columns.count))
+        }
+        let sampling = thumbnailCache.sampling
+        let fullHeight = max(1, Int(Double(sourceHeight) / sampling.scale))
+        let fixedRows = bandsLearned ? bands.headerRows + committedRows : 0
+        while thumbnailCache.rows < fullHeight, sampling.lastSourceRow(of: thumbnailCache.rows) < fixedRows {
+            let row = thumbnailCache.rows
+            var pixels = [UInt8](repeating: 0, count: sampling.rowBytes)
+            pixels.withUnsafeMutableBufferPointer { sample(thumbnailRow: row, height: sourceHeight, with: sampling, into: $0.baseAddress!) }
+            thumbnailCache.pixels.append(contentsOf: pixels)
+            thumbnailCache.rows += 1
+        }
+
+        let outputHeight = min(fullHeight, maxHeight)
+        let firstRow = fullHeight - outputHeight
+        guard let buffer = CFDataCreateMutable(nil, sampling.rowBytes * outputHeight) else { return nil }
+        CFDataSetLength(buffer, sampling.rowBytes * outputHeight)
+        let bytes = CFDataGetMutableBytePtr(buffer)!
+        let cached = max(0, min(thumbnailCache.rows - firstRow, outputHeight))
+        if cached > 0 {
+            thumbnailCache.pixels.withUnsafeBytes {
+                UnsafeMutableRawPointer(bytes).copyMemory(from: $0.baseAddress! + firstRow * sampling.rowBytes, byteCount: cached * sampling.rowBytes)
+            }
+        }
+        for index in cached..<outputHeight {
+            sample(thumbnailRow: firstRow + index, height: sourceHeight, with: sampling, into: bytes + index * sampling.rowBytes)
+        }
+        return makeImage(buffer, width: width, height: outputHeight)
     }
 
     private var movingRowCount: Int { first.height - bands.headerRows }
@@ -371,22 +405,97 @@ public final class Stitcher {
         CFDataSetLength(buffer, rowBytes * rows.count)
         let bytes = CFDataGetMutableBytePtr(buffer)!
         for (index, row) in rows.enumerated() {
-            let contentRow = row - bands.headerRows
-            let source = if row < bands.headerRows {
-                segment(first, row: row, columns: bands.columns)
-            } else if contentRow < committedRows {
-                committed[(contentRow * rowBytes)..<((contentRow + 1) * rowBytes)]
-            } else {
-                segment(deepest.frame, row: bands.headerRows + contentRow - deepest.top, columns: bands.columns)
-            }
-            source.withUnsafeBytes { UnsafeMutableRawPointer(bytes + index * rowBytes).copyMemory(from: $0.baseAddress!, byteCount: rowBytes) }
+            pixelRow(row).withUnsafeBytes { UnsafeMutableRawPointer(bytes + index * rowBytes).copyMemory(from: $0.baseAddress!, byteCount: rowBytes) }
         }
+        return makeImage(buffer, width: bands.columns.count, height: rows.count)
+    }
+
+    private func makeImage(_ buffer: CFMutableData, width: Int, height: Int) -> CGImage? {
         guard let provider = CGDataProvider(data: buffer) else { return nil }
         return CGImage(
-            width: bands.columns.count, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
             space: first.colorSpace,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
         )
     }
+
+    /// One row of the output image: the first frame's header, then committed rows, then the deepest frame's rest.
+    private func pixelRow(_ row: Int) -> ArraySlice<UInt8> {
+        let contentRow = row - bands.headerRows
+        if row < bands.headerRows { return segment(first, row: row, columns: bands.columns) }
+        if contentRow < committedRows {
+            let rowBytes = bands.columns.count * 4
+            return committed[(contentRow * rowBytes)..<((contentRow + 1) * rowBytes)]
+        }
+        return segment(deepest.frame, row: bands.headerRows + contentRow - deepest.top, columns: bands.columns)
+    }
+
+    private func sample(thumbnailRow row: Int, height: Int, with sampling: ThumbnailSampling, into output: UnsafeMutablePointer<UInt8>) {
+        let rowBytes = sampling.rowBytes
+        let taps = sampling.taps
+        withUnsafeTemporaryAllocation(of: UInt32.self, capacity: rowBytes) { sums in
+            sums.initialize(repeating: 0)
+            sampling.columnOffsets.withUnsafeBufferPointer { columns in
+                for tap in 0..<taps {
+                    pixelRow(sampling.sourceRow(of: row, tap: tap, height: height)).withUnsafeBufferPointer { source in
+                        var column = 0
+                        for pixel in stride(from: 0, to: rowBytes, by: 4) {
+                            for _ in 0..<taps {
+                                let offset = columns[column]
+                                column += 1
+                                sums[pixel] &+= UInt32(source[offset])
+                                sums[pixel + 1] &+= UInt32(source[offset + 1])
+                                sums[pixel + 2] &+= UInt32(source[offset + 2])
+                                sums[pixel + 3] &+= UInt32(source[offset + 3])
+                            }
+                        }
+                    }
+                }
+            }
+            let samples = UInt32(taps * taps)
+            for index in 0..<rowBytes { output[index] = UInt8(truncatingIfNeeded: (sums[index] + samples / 2) / samples) }
+        }
+    }
+}
+
+/// Where a thumbnail's pixels sample the image: a fixed grid, so a row over content that no longer changes keeps its
+/// pixels as the capture grows.
+private struct ThumbnailSampling {
+    /// 4x4 samples cost about 15 us a row against 8 us for 2x2 (docs/perf/2026-11-scrolling-capture.md, "thumbnail").
+    static let maxTaps = 4
+
+    let width: Int
+    let sourceWidth: Int
+    let scale: Double
+    let taps: Int
+    let columnOffsets: [Int]
+
+    var rowBytes: Int { width * 4 }
+
+    init(width: Int, sourceWidth: Int) {
+        self.width = width
+        self.sourceWidth = sourceWidth
+        let scale = width > 0 ? Double(sourceWidth) / Double(width) : 1
+        let taps = min(Self.maxTaps, max(1, Int(scale.rounded(.up))))
+        self.scale = scale
+        self.taps = taps
+        columnOffsets = (0..<width).flatMap { x in
+            (0..<taps).map { tap in min(sourceWidth - 1, Int((Double(x) + (Double(tap) + 0.5) / Double(taps)) * scale)) * 4 }
+        }
+    }
+
+    func sourceRow(of row: Int, tap: Int, height: Int) -> Int {
+        min(height - 1, Int((Double(row) + (Double(tap) + 0.5) / Double(taps)) * scale))
+    }
+
+    func lastSourceRow(of row: Int) -> Int {
+        Int((Double(row) + (Double(taps - 1) + 0.5) / Double(taps)) * scale)
+    }
+}
+
+private struct ThumbnailCache {
+    var sampling: ThumbnailSampling
+    var pixels: [UInt8] = []
+    var rows = 0
 }

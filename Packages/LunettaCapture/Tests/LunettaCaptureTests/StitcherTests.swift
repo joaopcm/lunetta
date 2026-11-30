@@ -501,11 +501,41 @@ private let white: [UInt8] = [255, 255, 255, 255]
     #expect(comparisons(height: 400) <= 2 * short)
 }
 
-@Test func tailReturnsLastRows() throws {
+@Test func thumbnailAveragesTheBlockEachPixelCovers() throws {
+    var pixels: [UInt8] = []
+    for index in 0..<16 {
+        let value = UInt8(index * 4)
+        pixels += [value, value, value, 255]
+    }
+    let frame = Frame(width: 4, height: 4, bytesPerRow: 16, pixels: pixels)
+    let thumbnail = try #require(Stitcher(first: frame, tuning: tuning).thumbnail(width: 2, maxHeight: 10))
+    #expect(thumbnail.width == 2 && thumbnail.height == 2)
+    #expect(try bytes(thumbnail) == [10, 10, 10, 255, 18, 18, 18, 255, 42, 42, 42, 255, 50, 50, 50, 255])
+}
+
+@Test func thumbnailKeepsTheAspectAndTheNewestRows() throws {
     let (stitcher, _) = stitch(viewports(of: page(width: 64, height: 400), tops: [0, 40, 95, 150], height: 100))
-    let tail = try #require(stitcher.tail(maxRows: 10))
-    #expect(tail.height == 10)
-    #expect(try bytes(tail) == Array(try bytes(stitcher.image()).suffix(10 * 64 * 4)))
+    let whole = try #require(stitcher.thumbnail(width: 16, maxHeight: 1000))
+    #expect(whole.width == 16 && whole.height == 250 / 4)
+    let newest = try #require(stitcher.thumbnail(width: 16, maxHeight: 10))
+    #expect(newest.height == 10)
+    #expect(try bytes(newest) == Array(try bytes(whole).suffix(10 * 16 * 4)))
+}
+
+@Test func thumbnailNeverScalesUp() {
+    let stitcher = Stitcher(first: page(width: 64, height: 100), tuning: tuning)
+    #expect(stitcher.thumbnail(width: 500, maxHeight: 1000)?.width == 64)
+}
+
+@Test func thumbnailSampledAlongTheWayMatchesOneSampledAtTheEnd() throws {
+    let frames = viewports(of: page(width: 64, height: 400), tops: [0, 40, 95, 150, 210, 280], height: 100)
+    let along = Stitcher(first: frames[0], tuning: tuning)
+    for frame in frames.dropFirst() {
+        _ = along.append(frame)
+        _ = along.thumbnail(width: 16, maxHeight: 1000)
+    }
+    let (atEnd, _) = stitch(frames)
+    #expect(try bytes(along.thumbnail(width: 16, maxHeight: 1000)) == bytes(atEnd.thumbnail(width: 16, maxHeight: 1000)))
 }
 
 @Test func outputKeepsTheFirstFramesColorSpace() throws {
@@ -524,7 +554,7 @@ private let white: [UInt8] = [255, 255, 255, 255]
     }
     let (stitcher, _) = stitch(frames)
     #expect(stitcher.image()?.colorSpace?.name == CGColorSpace.displayP3)
-    #expect(stitcher.tail(maxRows: 10)?.colorSpace?.name == CGColorSpace.displayP3)
+    #expect(stitcher.thumbnail(width: 16, maxHeight: 10)?.colorSpace?.name == CGColorSpace.displayP3)
 }
 
 func fixtureFrames(_ page: String) throws -> [Frame] {

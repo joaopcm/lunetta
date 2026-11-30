@@ -98,13 +98,13 @@ enum ScrollStageDecision: Equatable {
 /// The stage around a scrolling capture. It closes itself once `decision()` resolves, and ignores `show` after that.
 @MainActor
 protocol ScrollStaging {
-    /// The height of the stage's preview strip, in pixels of the captured area.
-    var previewPixelHeight: Int { get }
+    /// The most the stage's thumbnail shows, in pixels of the captured area's display.
+    var thumbnailPixelSize: (width: Int, maxHeight: Int) { get }
     /// Puts the stage's windows on screen and registers its hotkeys.
     func prepare(_ area: CGRect, on display: DisplayInfo)
     /// Resolves once: Done/Return or Cancel/Esc.
     func decision() async -> ScrollStageDecision
-    func show(_ update: StitchUpdate, preview: CGImage?)
+    func show(_ update: StitchUpdate, thumbnail: CGImage?)
     /// Closes the stage when the stream fails, resolving a pending `decision()` with `.cancelled`; a closed stage stays closed.
     func dismiss()
 }
@@ -925,7 +925,7 @@ final class CaptureCoordinator {
         }
         scrollHasFrame = false
         scrollStageIsDeciding = true
-        let stitching = stitch(frames.frames, previewRows: scrollStager.previewPixelHeight)
+        let stitching = stitch(frames.frames, thumbnail: scrollStager.thumbnailPixelSize)
         let (outcomes, post) = AsyncStream<Result<ScrollStageDecision, any Error>>.makeStream()
         let deciding = Task { post.yield(.success(await scrollStager.decision())) }
         Task {
@@ -962,7 +962,7 @@ final class CaptureCoordinator {
         }
     }
 
-    private func stitch(_ frames: AsyncThrowingStream<Frame, any Error>, previewRows: Int) -> Task<CGImage?, any Error> {
+    private func stitch(_ frames: AsyncThrowingStream<Frame, any Error>, thumbnail size: (width: Int, maxHeight: Int)) -> Task<CGImage?, any Error> {
         Task.detached { [self] in
             var stitcher: Stitcher?
             var shown: StitchUpdate?
@@ -976,8 +976,8 @@ final class CaptureCoordinator {
                 let update = current.append(frame)
                 guard update != shown else { continue }
                 shown = update
-                let preview = current.tail(maxRows: previewRows)
-                await showOnStage(update, preview: preview)
+                let thumbnail = current.thumbnail(width: size.width, maxHeight: size.maxHeight)
+                await showOnStage(update, thumbnail: thumbnail)
             }
             guard !Task.isCancelled else { return nil }
             return stitcher?.image()
@@ -988,9 +988,9 @@ final class CaptureCoordinator {
         scrollHasFrame = true
     }
 
-    private func showOnStage(_ update: StitchUpdate, preview: CGImage?) {
+    private func showOnStage(_ update: StitchUpdate, thumbnail: CGImage?) {
         guard scrollStageIsDeciding else { return }
-        scrollStager.show(update, preview: preview)
+        scrollStager.show(update, thumbnail: thumbnail)
     }
 
     private func freezeDisplays() async throws -> [FrozenDisplay] {
