@@ -98,6 +98,18 @@ import Testing
     #expect(history.record(forProject: project.id)?.key == "shots/Old.mp4")
 }
 
+@MainActor @Test func anImportKeepsItsVideosFrameRate() async throws {
+    let library = try Library()
+    defer { library.remove() }
+    library.settings.recordingFrameRate = .thirty
+    let file = library.file("Smooth.mp4")
+    try await writeScreen(to: file, seconds: 1, fps: 60)
+
+    let project = try await EditorOpening.project(for: file, store: library.store, settings: library.settings, now: library.now)
+
+    #expect(project.output.frameRate == .sixty)
+}
+
 @MainActor @Test func aFileWithoutVideoIsNotImported() async throws {
     let library = try Library()
     defer { library.remove() }

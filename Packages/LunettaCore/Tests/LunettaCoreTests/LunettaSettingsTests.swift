@@ -297,3 +297,11 @@ private final class ChangeFlag: @unchecked Sendable {
     store.set("invalid", forKey: "annotationColor")
     #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).annotationColor == "#FF3B30")
 }
+
+@Test func aVideosFrameRateRoundsToTheNearestRecordingFrameRate() {
+    #expect(RecordingFrameRate.nearest(to: 29.97) == .thirty)
+    #expect(RecordingFrameRate.nearest(to: 24) == .thirty)
+    #expect(RecordingFrameRate.nearest(to: 59.94) == .sixty)
+    #expect(RecordingFrameRate.nearest(to: 120) == .sixty)
+    #expect(RecordingFrameRate.nearest(to: 0) == nil)
+}

@@ -60,15 +60,21 @@ enum EditorOpening {
         _ file: URL, as id: UUID, into store: ProjectStore, settings: LunettaSettings, now: Date
     ) async throws -> RecordingProject {
         let part = ProjectPart(screen: "screen-0.mp4", camera: nil, events: "events-0.jsonl", screenStartHostTime: 0, cameraStartHostTime: nil)
+        let video = try await videoFormat(of: file)
         let project = RecordingProject(
             id: id,
             createdAt: now,
             mode: .area,
-            region: try await pixelBounds(of: file),
+            region: video.pixelBounds,
             windowID: nil,
             parts: [part],
             overlays: ProjectOverlays(clicks: false, keys: false, camera: false, clickColorHex: RawCapture.accentColorHex(), cameraMirrored: false),
-            output: ProjectOutput(file: file, codec: settings.recordingCodec, frameRate: settings.recordingFrameRate, capsToUHD: settings.capsRenderToUHD),
+            output: ProjectOutput(
+                file: file,
+                codec: settings.recordingCodec,
+                frameRate: RecordingFrameRate.nearest(to: Double(video.frameRate)) ?? settings.recordingFrameRate,
+                capsToUHD: settings.capsRenderToUHD
+            ),
             renderedAt: now,
             origin: .imported
         )
@@ -89,11 +95,11 @@ enum EditorOpening {
         return project
     }
 
-    private static func pixelBounds(of file: URL) async throws -> CGRect {
+    private static func videoFormat(of file: URL) async throws -> (pixelBounds: CGRect, frameRate: Float) {
         guard let track = try await AVURLAsset(url: file).loadTracks(withMediaType: .video).first else {
             throw EditorOpeningError.noVideo(file: file.lastPathComponent)
         }
-        let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
-        return CGRect(origin: .zero, size: CGRect(origin: .zero, size: size).applying(transform).size)
+        let (size, transform, frameRate) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        return (CGRect(origin: .zero, size: CGRect(origin: .zero, size: size).applying(transform).size), frameRate)
     }
 }

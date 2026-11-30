@@ -370,9 +370,8 @@ private func publish(_ data: Data, to file: URL) throws {
     try data.write(to: file, options: .atomic)
 }
 
-/// Gray at 30 fps, like a raw screen part without audio.
-func writeScreen(to url: URL, seconds: Int) async throws {
-    let fps: Int32 = 30
+/// Gray, like a raw screen part without audio.
+func writeScreen(to url: URL, seconds: Int, fps: Int32 = 30) async throws {
     let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
     let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 48,
