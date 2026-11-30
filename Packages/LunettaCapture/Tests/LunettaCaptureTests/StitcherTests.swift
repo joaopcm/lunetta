@@ -502,7 +502,11 @@ private let white: [UInt8] = [255, 255, 255, 255]
 }
 
 @Test func thumbnailAveragesTheBlockEachPixelCovers() throws {
-    let pixels = (0..<16).flatMap { index -> [UInt8] in [UInt8(index * 4), UInt8(index * 4), UInt8(index * 4), 255] }
+    var pixels: [UInt8] = []
+    for index in 0..<16 {
+        let value = UInt8(index * 4)
+        pixels += [value, value, value, 255]
+    }
     let frame = Frame(width: 4, height: 4, bytesPerRow: 16, pixels: pixels)
     let thumbnail = try #require(Stitcher(first: frame, tuning: tuning).thumbnail(width: 2, maxHeight: 10))
     #expect(thumbnail.width == 2 && thumbnail.height == 2)
