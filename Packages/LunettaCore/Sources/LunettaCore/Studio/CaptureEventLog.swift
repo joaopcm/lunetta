@@ -105,6 +105,16 @@ public struct CaptureEventLog: Equatable, Sendable {
             .map { (t: $0.t, point: $0.value) }
     }
 
+    public func keyTimes(in range: ClosedRange<Double>) -> [Double] {
+        keys.map(\.t).filter { range.contains($0) }
+    }
+
+    public func cursorHides(in range: ClosedRange<Double>) -> [Double] {
+        zip([true] + visibility.map(\.value), visibility)
+            .filter { wasVisible, change in wasVisible && !change.value && range.contains(change.t) }
+            .map(\.1.t)
+    }
+
     public func key(at t: Double) -> (label: String, age: Double)? {
         guard let index = Self.lastIndex(in: keys, atOrBefore: t) else { return nil }
         let age = t - keys[index].t

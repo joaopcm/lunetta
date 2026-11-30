@@ -15,9 +15,11 @@ public final class StudioFrameRenderer: Sendable {
     private let sourceSize: PixelSize
     private let outputSize: PixelSize
     private let clickTint: CIColor
+    private let untrimmed: ProjectTimeline
     private let keyCapsules = Mutex<[String: KeyCapsule]>([:])
+    private let zoomState: Mutex<(zooms: [ZoomSegment], path: ZoomPath)>
 
-    public init(project: RecordingProject, logs: [CaptureEventLog], cursors: CursorImageLibrary, sourceSize: PixelSize, outputSize: PixelSize) {
+    public init(project: RecordingProject, logs: [CaptureEventLog], cursors: CursorImageLibrary, sourceSize: PixelSize, outputSize: PixelSize, untrimmed: ProjectTimeline) {
         precondition(
             logs.count == project.parts.count,
             "A renderer needs one event log per part: the project has \(project.parts.count) parts, got \(logs.count) logs."
@@ -27,25 +29,69 @@ public final class StudioFrameRenderer: Sendable {
         self.cursors = cursors
         self.sourceSize = sourceSize
         self.outputSize = outputSize
+        self.untrimmed = untrimmed
         clickTint = SRGBColor(hex: project.overlays.clickColorHex).map { CIColor(red: $0.red, green: $0.green, blue: $0.blue) } ?? Self.macOSDefaultAccent
+        zoomState = Mutex((project.zooms, Self.path(for: project.zooms, project: project, logs: logs, untrimmed: untrimmed)))
+    }
+
+    public var zooms: [ZoomSegment] {
+        zoomState.withLock { $0.zooms }
+    }
+
+    public func setZooms(_ zooms: [ZoomSegment]) {
+        let path = Self.path(for: zooms, project: project, logs: logs, untrimmed: untrimmed)
+        zoomState.withLock { $0 = (zooms, path) }
+    }
+
+    public func visibleRect(at t: Double) -> CGRect {
+        zoomState.withLock { $0.path }.visibleRect(at: t)
+    }
+
+    public func pointerSpot(at t: Double) -> CGPoint? {
+        let located = untrimmed.locate(t)
+        let log = logs[located.part]
+        let region = region(in: log, at: located.hostTime)
+        guard let pointer = log.pointer(at: located.hostTime), region.contains(pointer) else { return nil }
+        return CGPoint(x: (pointer.x - region.minX) / region.width, y: (pointer.y - region.minY) / region.height)
+    }
+
+    public func autoZoomInput() -> AutoZoomInput {
+        AutoZoomInput.from(logs: logs, timeline: untrimmed) { [project, logs] part, hostTime in
+            Self.region(of: project, in: logs[part], at: hostTime)
+        }
     }
 
     public func frame(screen: CIImage, camera: CIImage?, part: Int, hostTime: Double) -> CIImage {
         let log = logs[part]
-        let canvas = Canvas(region: region(in: log, at: hostTime), source: sourceSize, output: outputSize)
+        let region = region(in: log, at: hostTime)
+        let canvas = Canvas(region: region, source: sourceSize, output: outputSize)
+        let t = untrimmed.untrimmedTime(part: part, partTime: hostTime - project.parts[part].screenStartHostTime)
+        let zoomed = Canvas(region: region, visible: visibleRect(at: t), source: sourceSize, output: outputSize)
         var layers: [CIImage] = []
-        if project.overlays.clicks { layers += clickRings(in: log, at: hostTime, on: canvas) }
+        if project.overlays.clicks { layers += clickRings(in: log, at: hostTime, on: zoomed) }
         if project.overlays.keys, let keys = keysCapsule(in: log, at: hostTime, on: canvas) { layers.append(keys) }
         if project.overlays.camera, let camera, let frame = log.bubbleFrame(at: hostTime), let bubble = bubble(camera, in: frame, on: canvas) {
             layers.append(bubble)
         }
-        if let cursor = cursor(in: log, at: hostTime, on: canvas) { layers.append(cursor) }
+        if let cursor = cursor(in: log, at: hostTime, on: zoomed) { layers.append(cursor) }
         return layers
-            .reduce(screen.transformed(by: canvas.sourceToOutput)) { $1.composited(over: $0) }
+            .reduce(screen.transformed(by: zoomed.sourceToOutput)) { $1.composited(over: $0) }
             .cropped(to: canvas.outputBounds)
     }
 
+    private static func path(for zooms: [ZoomSegment], project: RecordingProject, logs: [CaptureEventLog], untrimmed: ProjectTimeline) -> ZoomPath {
+        ZoomPath(zooms: zooms, duration: untrimmed.untrimmedDuration, frameRate: project.output.frameRate) { t in
+            let located = untrimmed.locate(t)
+            let log = logs[located.part]
+            return ZoomScene(region: region(of: project, in: log, at: located.hostTime), pointer: log.pointer(at: located.hostTime))
+        }
+    }
+
     private func region(in log: CaptureEventLog, at t: Double) -> CGRect {
+        Self.region(of: project, in: log, at: t)
+    }
+
+    private static func region(of project: RecordingProject, in log: CaptureEventLog, at t: Double) -> CGRect {
         switch project.mode {
         case .area: project.region
         case .window: log.windowFrame(at: t) ?? project.region
@@ -181,17 +227,24 @@ private struct Canvas {
     let outputBounds: CGRect
     private let pixelsPerPoint: (x: CGFloat, y: CGFloat)
 
-    init(region: CGRect, source: PixelSize, output: PixelSize) {
+    private let origin: CGPoint
+
+    init(region: CGRect, visible: CGRect = ZoomPath.whole, source: PixelSize, output: PixelSize) {
         self.region = region
+        origin = CGPoint(x: region.minX + visible.minX * region.width, y: region.minY + visible.minY * region.height)
         let sourcePerPoint = CGFloat(source.width) / region.width
-        let outputPerSource = (x: CGFloat(output.width) / CGFloat(source.width), y: CGFloat(output.height) / CGFloat(source.height))
-        sourceToOutput = CGAffineTransform(scaleX: outputPerSource.x, y: outputPerSource.y)
+        let outputPerSource = (
+            x: CGFloat(output.width) / (CGFloat(source.width) * visible.width),
+            y: CGFloat(output.height) / (CGFloat(source.height) * visible.height)
+        )
+        sourceToOutput = CGAffineTransform(translationX: -visible.minX * CGFloat(source.width), y: -visible.minY * CGFloat(source.height))
+            .concatenating(CGAffineTransform(scaleX: outputPerSource.x, y: outputPerSource.y))
         outputBounds = CGRect(x: 0, y: 0, width: output.width, height: output.height)
         pixelsPerPoint = (sourcePerPoint * outputPerSource.x, sourcePerPoint * outputPerSource.y)
     }
 
     func point(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: (point.x - region.minX) * pixelsPerPoint.x, y: (point.y - region.minY) * pixelsPerPoint.y)
+        CGPoint(x: (point.x - origin.x) * pixelsPerPoint.x, y: (point.y - origin.y) * pixelsPerPoint.y)
     }
 
     func rect(_ rect: CGRect) -> CGRect {

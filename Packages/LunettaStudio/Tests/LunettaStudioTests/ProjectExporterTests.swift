@@ -27,7 +27,7 @@ struct Fixture {
     var output: URL { root.appending(path: "saved/Recording.mp4") }
     var scratch: URL { folder.appending(path: "render.mp4") }
 
-    static func make(screenGrays: [Int] = [128, 128]) async throws -> Fixture {
+    static func make(screenGrays: [Int] = [128, 128], extraEvents: [[CaptureEvent]] = [[], []]) async throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "LunettaExport-\(UUID().uuidString)")
         let folder = root.appending(path: "project")
         try FileManager.default.createDirectory(at: folder.appending(path: "cursors"), withIntermediateDirectories: true)
@@ -48,7 +48,7 @@ struct Fixture {
                 .pointer(t: start, x: 260, y: 220),
                 .cursor(t: start, image: "arrow.png", hotspotX: 1, hotspotY: 1),
                 .bubble(t: start, frame: bubble),
-            ], to: folder.appending(path: part.events))
+            ] + extraEvents[index], to: folder.appending(path: part.events))
             parts.append(part)
         }
         try await writeCamera(to: folder.appending(path: "part-1.camera.mov"))
@@ -240,6 +240,30 @@ private struct ExportedFrame {
     func at(_ x: Int, _ y: Int) -> RGB {
         let offset = ((height - 1 - y) * width + x) * 4
         return RGB(r: Int(bytes[offset]), g: Int(bytes[offset + 1]), b: Int(bytes[offset + 2]))
+    }
+}
+
+private struct CompositionFrame {
+    let bytes: [UInt8]
+
+    var cursorPixels: Int {
+        stride(from: 0, to: bytes.count, by: 4).filter { bytes[$0] <= 30 && bytes[$0 + 1] <= 30 && bytes[$0 + 2] <= 30 }.count
+    }
+
+    init(_ composition: ProjectComposition, at time: CMTime) async throws {
+        let generator = AVAssetImageGenerator(asset: composition.asset)
+        generator.videoComposition = composition.videoComposition
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: time).image
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        self.bytes = bytes
     }
 }
 
@@ -533,6 +557,22 @@ private struct ExportedFrame {
         #expect(error == .previewTooSmall(preview: preview, output: screenSize))
         let message = try #require(error?.errorDescription)
         #expect(message.contains("\(preview.width)x\(preview.height)") && message.contains("320x240"), "\(message)")
+    }
+
+    @Test func exportAndPreviewAgreeAcrossAPauseAndATrim() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.trim = 0.5...4
+        fixture.project.zooms = [ZoomSegment(id: UUID(), start: 1, end: 3.5, level: 2, spot: CGPoint(x: 0.75, y: 0.75), follow: .lockedThenPans)]
+
+        let export = try await ProjectComposition.make(project: fixture.project, folder: fixture.folder)
+        let preview = try await ProjectComposition.makeUntrimmed(project: fixture.project, folder: fixture.folder, previewSize: nil)
+        let exported = try await CompositionFrame(export, at: CMTime(value: 57, timescale: 30))
+        let previewed = try await CompositionFrame(preview, at: CMTime(value: 72, timescale: 30))
+
+        #expect(exported.cursorPixels > 2 * 64, "2.4 s is held at 2x, so the 8x8 cursor covers 4x the pixels: \(exported.cursorPixels)")
+        #expect(exported.cursorPixels == previewed.cursorPixels)
+        #expect(exported.bytes == previewed.bytes, "1.9 s into the trimmed export is 2.4 s into the recording, 0.4 s into part 2")
     }
 
     @Test func anUntrimmedCompositionCoversTheWholeRecording() async throws {

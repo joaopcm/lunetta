@@ -10,6 +10,8 @@ public struct ProjectComposition {
     public let audioMix: AVAudioMix?
     public let outputSize: PixelSize
     public let timeline: ProjectTimeline
+    public let renderer: StudioFrameRenderer
+    public let losslessHeadroom: Double
 
     /// Checks every file and value the renderer would otherwise quietly draw without, so a broken project fails here,
     /// naming what's wrong, instead of rendering without its cursor or camera.
@@ -119,7 +121,10 @@ public struct ProjectComposition {
         if let previewSize, output.width == 0 || output.height == 0 {
             throw RenderError.previewTooSmall(preview: previewSize, output: fullSize)
         }
-        let renderer = StudioFrameRenderer(project: project, logs: logs, cursors: cursors, sourceSize: source, outputSize: output)
+        var whole = project
+        whole.trim = nil
+        let untrimmed = ProjectTimeline(project: whole, partDurations: screens.map(\.videoRange.duration.seconds))
+        let renderer = StudioFrameRenderer(project: project, logs: logs, cursors: cursors, sourceSize: source, outputSize: output, untrimmed: untrimmed)
         let videoComposition = AVMutableVideoComposition()
         videoComposition.customVideoCompositorClass = StudioCompositor.self
         videoComposition.renderSize = CGSize(width: output.width, height: output.height)
@@ -137,7 +142,9 @@ public struct ProjectComposition {
             )
         }
         return ProjectComposition(
-            asset: composition, screenOnly: screenOnly, videoComposition: videoComposition, audioMix: nil, outputSize: output, timeline: timeline
+            asset: composition, screenOnly: screenOnly, videoComposition: videoComposition, audioMix: nil, outputSize: output, timeline: timeline,
+            renderer: renderer,
+            losslessHeadroom: min(Double(source.width) / Double(fullSize.width), Double(source.height) / Double(fullSize.height))
         )
     }
 

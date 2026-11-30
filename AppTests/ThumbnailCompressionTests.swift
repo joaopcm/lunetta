@@ -34,7 +34,7 @@ import Testing
 
     compressed.continuation.yield()
     _ = await compression.result
-    try await Task.sleep(for: .milliseconds(200))
+    try await wait(until: { !uploaded.isEmpty })
     #expect(uploaded == [png])
 }
 
@@ -73,7 +73,7 @@ import Testing
 
     compressed.continuation.yield()
     _ = await compression.result
-    try await Task.sleep(for: .milliseconds(400))
+    try await wait(until: { presenter.count == 0 })
     #expect(presenter.count == 0)
 }
 

@@ -6,9 +6,17 @@ final class TransportBar: NSView {
 
     var onPlayPause: () -> Void = {}
     var onSave: () -> Void = {}
+    var onUndo: () -> Void = {}
+    var onRedo: () -> Void = {}
+    var onAutoZoom: () -> Void = {}
+    var onAddZoom: () -> Void = {}
 
     let playButton = GlassButton()
     let saveButton = GlassButton()
+    let undoButton = TransportBar.iconButton("arrow.uturn.backward", "Undo")
+    let redoButton = TransportBar.iconButton("arrow.uturn.forward", "Redo")
+    let autoZoomButton = TransportBar.iconButton("wand.and.stars", "Auto Zoom")
+    let addZoomButton = TransportBar.iconButton("plus.magnifyingglass", "Add Zoom")
     private let timeLabel = NSTextField(labelWithString: "")
 
     var timeText: String { timeLabel.stringValue }
@@ -32,10 +40,17 @@ final class TransportBar: NSView {
         saveButton.setAccessibilityLabel("Save")
         saveButton.target = self
         saveButton.action = #selector(save)
+        for (button, action) in [(undoButton, #selector(undo)), (redoButton, #selector(redo)), (autoZoomButton, #selector(autoZoom)), (addZoomButton, #selector(addZoom))] {
+            button.target = self
+            button.action = action
+        }
         update(isPlaying: false, elapsed: 0, total: 0)
+        update(canUndo: false, canRedo: false)
 
         let dock = NSStackView(views: [
+            Glass.toolbar([undoButton, redoButton], blending: .withinWindow),
             Glass.toolbar([playButton, timeLabel], blending: .withinWindow),
+            Glass.toolbar([autoZoomButton, addZoomButton], blending: .withinWindow),
             Glass.toolbar([saveButton], tint: .controlAccentColor, blending: .withinWindow),
         ])
         dock.spacing = Glass.dockSpacing
@@ -62,6 +77,22 @@ final class TransportBar: NSView {
         timeLabel.stringValue = "\(Self.minutesAndSeconds(elapsed)) / \(Self.minutesAndSeconds(total))"
     }
 
+    func update(canUndo: Bool, canRedo: Bool) {
+        undoButton.isEnabled = canUndo
+        redoButton.isEnabled = canRedo
+    }
+
+    private static func iconButton(_ symbol: String, _ label: String) -> GlassButton {
+        let button = GlassButton()
+        button.title = ""
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(symbolConfiguration)
+        button.setAccessibilityLabel(label)
+        button.toolTip = label
+        return button
+    }
+
     private static func minutesAndSeconds(_ seconds: Double) -> String {
         let whole = Int(max(seconds, 0))
         return String(format: "%02d:%02d", whole / 60, whole % 60)
@@ -69,4 +100,8 @@ final class TransportBar: NSView {
 
     @objc private func playPause() { onPlayPause() }
     @objc private func save() { onSave() }
+    @objc private func undo() { onUndo() }
+    @objc private func redo() { onRedo() }
+    @objc private func autoZoom() { onAutoZoom() }
+    @objc private func addZoom() { onAddZoom() }
 }

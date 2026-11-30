@@ -1,5 +1,20 @@
 import AppKit
 
+struct TimelineAxis {
+    var duration: Double
+    var track: CGRect
+
+    func x(at time: Double) -> CGFloat {
+        guard duration > 0 else { return track.minX }
+        return track.minX + track.width * CGFloat(time / duration)
+    }
+
+    func time(atX x: CGFloat) -> Double {
+        guard duration > 0, track.width > 0 else { return 0 }
+        return duration * Double((x - track.minX) / track.width)
+    }
+}
+
 public final class TimelineView: NSView {
     private enum Drag {
         case start(grabbedAtX: CGFloat, from: Double)
@@ -7,7 +22,7 @@ public final class TimelineView: NSView {
         case scrub
     }
 
-    private static let handleWidth: CGFloat = 8
+    static let handleWidth: CGFloat = 8
     private static let knobDiameter: CGFloat = 6
     private static let verticalInset = knobDiameter
     private static let frameThickness: CGFloat = 2
@@ -19,6 +34,8 @@ public final class TimelineView: NSView {
     public var onMoveStart: (Double) -> Void = { _ in }
     public var onMoveEnd: (Double) -> Void = { _ in }
     public var onScrub: (Double) -> Void = { _ in }
+    var onGestureBegan: () -> Void = {}
+    var onGestureEnded: () -> Void = {}
 
     private var duration: Double = 0
     private var range: ClosedRange<Double> = 0...0
@@ -46,26 +63,27 @@ public final class TimelineView: NSView {
 
     var trackSize: CGSize { track.size }
 
+    var axis: TimelineAxis { TimelineAxis(duration: duration, track: track) }
+
     var thumbnailSize: CGSize {
         CGSize(width: track.height * thumbnailAspect, height: track.height)
     }
 
     func x(at time: Double) -> CGFloat {
-        guard duration > 0 else { return track.minX }
-        return track.minX + track.width * CGFloat(time / duration)
+        axis.x(at: time)
     }
 
     func time(atX x: CGFloat) -> Double {
-        time(0, movedBy: x - track.minX)
+        time(0, movedBy: x - axis.track.minX)
     }
 
     private func time(_ time: Double, movedBy dx: CGFloat) -> Double {
-        let track = track
-        guard duration > 0, track.width > 0 else { return 0 }
-        let moved = time + duration * Double(dx / track.width)
-        let movedX = x(at: moved)
-        if movedX <= track.minX + Self.endSnapZone { return 0 }
-        if movedX >= track.maxX - Self.endSnapZone { return duration }
+        let axis = axis
+        guard duration > 0, axis.track.width > 0 else { return 0 }
+        let moved = time + duration * Double(dx / axis.track.width)
+        let movedX = axis.x(at: moved)
+        if movedX <= axis.track.minX + Self.endSnapZone { return 0 }
+        if movedX >= axis.track.maxX - Self.endSnapZone { return duration }
         return moved
     }
 
@@ -136,6 +154,7 @@ public final class TimelineView: NSView {
         let toEnd = abs(point.x - end)
         if min(toStart, toEnd) <= Self.handleWidth {
             drag = toStart < toEnd ? .start(grabbedAtX: point.x, from: range.lowerBound) : .end(grabbedAtX: point.x, from: range.upperBound)
+            onGestureBegan()
         } else {
             drag = .scrub
             onScrub(time(atX: point.x))
@@ -153,6 +172,7 @@ public final class TimelineView: NSView {
     }
 
     public override func mouseUp(with event: NSEvent) {
+        if case .scrub = drag {} else if drag != nil { onGestureEnded() }
         drag = nil
     }
 }

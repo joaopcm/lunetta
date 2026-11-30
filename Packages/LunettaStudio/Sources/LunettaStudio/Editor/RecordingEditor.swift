@@ -13,27 +13,41 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     // The share of the visible screen a pinned screenshot opens at (ThumbnailPresenter.pin), so both open alike.
     private static let shareOfVisibleScreen: CGFloat = 0.6
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
-    private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 1) + Glass.dockSpacing
+    private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 2) + Glass.dockSpacing
         + Glass.toolbarHeight + Glass.chromeMargin
-    // Measured on macOS 27: dock 197 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 156 pt under a 32 pt titlebar and 132 pt of chrome.
+    // Measured on macOS 27: dock 353 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 108 pt beside 180 pt of chrome.
     static let minimumContentSize = CGSize(width: 480, height: 320)
+    private static let drawerReveal: TimeInterval = 0.2
+    private static let drawerEase = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+    private static let addedZoomLength = 3.0
+    private static let captionDuration: Duration = .seconds(2)
 
-    public private(set) var selection: TrimSelection
-    public var isDirty: Bool { selection != savedSelection }
+    public var selection: TrimSelection { document.state.selection }
+    public var isDirty: Bool { document.isDirty }
+    var zooms: [ZoomSegment] { document.state.zooms }
 
     let window: EditorWindow
     let transport = TransportBar()
     let timeline = TimelineView()
+    let zoomLane = ZoomLaneView()
+    let inspector: ZoomInspector
+    let renderer: StudioFrameRenderer
     let timelinePanel: TimelinePanel
     let filmstrip: Filmstrip
+    let document: EditorDocument
     var confirmDiscard: @MainActor () -> DiscardChoice = RecordingEditor.askToDiscard
 
     private var project: RecordingProject
-    private var savedSelection: TrimSelection
+    private(set) var selectedZooms: Set<UUID> = []
     private let player: AVPlayer
     private let outputAspect: CGFloat
     private let playerView = AVPlayerView()
-    private var previewTrailing: NSLayoutConstraint!
+    private let captionLabel = NSTextField(labelWithString: "")
+    private let captionHost = NSView()
+    private var captionHide: Task<Void, Never>?
+    private(set) var previewTrailing: NSLayoutConstraint!
+    private var inspectorLeading: NSLayoutConstraint!
+    private var inspectorBottom: NSLayoutConstraint!
     private let onSave: (RecordingProject) -> Bool
     private let onClose: () -> Void
     private(set) var playhead: Double
@@ -46,6 +60,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     var playerTime: Double { player.currentTime().seconds }
     var playbackEnd: Double? { player.currentItem?.forwardPlaybackEndTime.seconds }
     var previewFrame: CGRect { playerView.frame }
+    var videoComposition: AVVideoComposition? { player.currentItem?.videoComposition }
+    var caption: String? { captionHost.isHidden ? nil : captionLabel.stringValue }
 
     public static func open(
         project: RecordingProject,
@@ -90,9 +106,11 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         self.project = project
         self.onSave = onSave
         self.onClose = onClose
-        selection = TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim)
-        savedSelection = selection
-        playhead = selection.range.lowerBound
+        document = EditorDocument(EditorState(
+            selection: TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim),
+            zooms: project.zooms
+        ))
+        playhead = document.state.selection.range.lowerBound
 
         let item = AVPlayerItem(asset: composition.asset)
         item.videoComposition = composition.videoComposition
@@ -101,11 +119,13 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         playerView.player = player
         playerView.controlsStyle = .none
 
-        timelinePanel = TimelinePanel(lanes: [timeline])
+        timelinePanel = TimelinePanel(lanes: [timeline, zoomLane])
+        renderer = composition.renderer
+        inspector = ZoomInspector(headroom: composition.losslessHeadroom)
         filmstrip = Filmstrip(asset: composition.screenOnly)
         outputAspect = CGFloat(composition.outputSize.width) / CGFloat(composition.outputSize.height)
         timeline.thumbnailAspect = outputAspect
-        window = EditorWindow(contentSize: contentSize, frameDuration: selection.minimumLength)
+        window = EditorWindow(contentSize: contentSize, frameDuration: document.state.selection.minimumLength)
         window.title = project.output.file.lastPathComponent
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -120,11 +140,32 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         window.onSave = { [weak self] in self?.save() }
         window.onCancel = { [weak self] in self?.cancel() }
         window.onStep = { [weak self] in self?.step(by: $0) }
+        window.onUndo = { [weak self] in self?.undo() }
+        window.onRedo = { [weak self] in self?.redo() }
+        window.onAddZoom = { [weak self] in self?.addZoomAtPlayhead() }
+        transport.onUndo = { [weak self] in self?.undo() }
+        transport.onRedo = { [weak self] in self?.redo() }
+        transport.onAddZoom = { [weak self] in self?.addZoomAtPlayhead() }
+        transport.onAutoZoom = { [weak self] in self?.autoZoom() }
+        inspector.onLevel = { [weak self] level in self?.changeSelectedZooms { $0.level = level } }
+        inspector.onFollow = { [weak self] follow in self?.changeSelectedZooms { $0.follow = follow } }
+        inspector.onApplyToAll = { [weak self] in self?.applyLevelToAll() }
+        inspector.onGestureBegan = { [weak self] in self?.document.beginGesture() }
+        inspector.onGestureEnded = { [weak self] in self?.document.endGesture() }
+        zoomLane.onAdd = { [weak self] in self?.addZoom(at: $0) }
+        playerView.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(previewClickGesture(_:))))
+        document.onChange = { [weak self] in self?.documentChanged() }
         transport.onPlayPause = { [weak self] in self?.togglePlayback() }
         transport.onSave = { [weak self] in self?.save() }
         timeline.onMoveStart = { [weak self] in self?.moveStart(to: $0) }
         timeline.onMoveEnd = { [weak self] in self?.moveEnd(to: $0) }
         timeline.onScrub = { [weak self] in self?.scrub(to: $0) }
+        timeline.onGestureBegan = { [weak self] in self?.document.beginGesture() }
+        timeline.onGestureEnded = { [weak self] in self?.document.endGesture() }
+        zoomLane.onChange = { [weak self] zooms in self?.document.apply { $0.zooms = zooms } }
+        zoomLane.onSelect = { [weak self] in self?.select($0) }
+        zoomLane.onGestureBegan = { [weak self] in self?.document.beginGesture() }
+        zoomLane.onGestureEnded = { [weak self] in self?.document.endGesture() }
 
         item.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
         let frame = CMTime(value: 1, timescale: CMTimeScale(project.output.frameRate.rawValue))
@@ -142,7 +183,12 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
 
     private func layOut() {
         guard let content = window.contentView, let belowTitlebar = window.contentLayoutGuide as? NSLayoutGuide else { return }
-        for view in [playerView, timelinePanel, transport] as [NSView] {
+        captionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        let capsule = Glass.capsule(holding: captionLabel, blending: .withinWindow)
+        capsule.translatesAutoresizingMaskIntoConstraints = false
+        captionHost.addSubview(capsule)
+        captionHost.isHidden = true
+        for view in [playerView, timelinePanel, transport, inspector, captionHost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -155,8 +201,20 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         // Above windowSizeStayPut (500) these pulled the window to the preview's size and restarted the filmstrip.
         fillWidth.priority = .defaultLow
         fillHeight.priority = .defaultLow
-        previewTrailing = content.trailingAnchor.constraint(equalTo: previewArea.trailingAnchor)
+        previewTrailing = previewArea.trailingAnchor.constraint(equalTo: content.trailingAnchor)
+        inspectorLeading = inspector.leadingAnchor.constraint(equalTo: content.trailingAnchor, constant: Glass.chromeMargin)
+        inspectorBottom = inspector.bottomAnchor.constraint(lessThanOrEqualTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin)
         NSLayoutConstraint.activate([
+            inspectorLeading,
+            inspector.topAnchor.constraint(equalTo: belowTitlebar.topAnchor),
+            capsule.leadingAnchor.constraint(equalTo: captionHost.leadingAnchor),
+            capsule.trailingAnchor.constraint(equalTo: captionHost.trailingAnchor),
+            capsule.topAnchor.constraint(equalTo: captionHost.topAnchor),
+            capsule.bottomAnchor.constraint(equalTo: captionHost.bottomAnchor),
+            captionHost.heightAnchor.constraint(equalToConstant: Glass.capsuleHeight),
+            captionHost.widthAnchor.constraint(equalTo: captionLabel.widthAnchor, constant: 2 * Glass.titlePadding),
+            captionHost.centerXAnchor.constraint(equalTo: timelinePanel.centerXAnchor),
+            captionHost.bottomAnchor.constraint(equalTo: timelinePanel.topAnchor, constant: -Glass.dockSpacing),
             dockCenter,
             transport.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Glass.chromeMargin),
             transport.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Glass.chromeMargin),
@@ -192,9 +250,18 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         guard isDirty else { return close() }
         player.pause()
         project.trim = selection.projectTrim
+        project.zooms = zooms
         refresh()
         guard onSave(project) else { return }
-        savedSelection = selection
+        document.markSaved()
+    }
+
+    func undo() {
+        document.undo()
+    }
+
+    func redo() {
+        document.redo()
     }
 
     public func close() {
@@ -245,7 +312,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
 
     private static func askToDiscard() -> DiscardChoice {
         let alert = NSAlert()
-        alert.messageText = "Discard your trim?"
+        alert.messageText = "Discard your changes?"
         alert.addButton(withTitle: "Discard").hasDestructiveAction = true
         alert.addButton(withTitle: "Keep Editing")
         return alert.runModal() == .alertFirstButtonReturn ? .discard : .keepEditing
@@ -280,6 +347,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         if isPlaying {
             player.pause()
             playhead = selection.clampPlayhead(playerTime)
+            // On CI runners the clock ran on for 0.15–0.37 ms after pause(), leaving the player past the playhead.
+            seek(to: playhead)
         } else {
             if selection.range.upperBound - playhead < selection.minimumLength {
                 playhead = selection.range.lowerBound
@@ -291,14 +360,130 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     }
 
     private func moveStart(to time: Double) {
-        selection.moveStart(to: time)
+        document.apply { $0.selection.moveStart(to: time) }
         pauseAndSeek(to: selection.range.lowerBound)
     }
 
     private func moveEnd(to time: Double) {
-        selection.moveEnd(to: time)
-        player.currentItem?.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
+        document.apply { $0.selection.moveEnd(to: time) }
         pauseAndSeek(to: selection.range.upperBound)
+    }
+
+    private func select(_ ids: Set<UUID>, seeking: Bool = true) {
+        let changed = ids != selectedZooms
+        selectedZooms = ids
+        zoomLane.selection = ids
+        inspector.show(selectedZoomList)
+        setInspector(open: !ids.isEmpty)
+        if !ids.isEmpty { window.makeFirstResponder(zoomLane) }
+        guard seeking, changed, let first = selectedZoomList.first else { return }
+        pauseAndSeek(to: selection.clampPlayhead(min(first.start + ZoomTuning.standard.transition, first.end)))
+    }
+
+    private var selectedZoomList: [ZoomSegment] {
+        zooms.filter { selectedZooms.contains($0.id) }
+    }
+
+    private func setInspector(open: Bool) {
+        let preview: CGFloat = open ? -(ZoomInspector.width + Glass.chromeMargin) : 0
+        let inspectorEdge: CGFloat = open ? preview : Glass.chromeMargin
+        inspectorBottom.isActive = open
+        guard previewTrailing.constant != preview else { return }
+        guard window.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            previewTrailing.constant = preview
+            inspectorLeading.constant = inspectorEdge
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.drawerReveal
+            context.timingFunction = Self.drawerEase
+            previewTrailing.animator().constant = preview
+            inspectorLeading.animator().constant = inspectorEdge
+        }
+    }
+
+    private func addZoomAtPlayhead() {
+        addZoom(at: isPlaying ? selection.clampPlayhead(playerTime) : playhead)
+    }
+
+    private func addZoom(at time: Double) {
+        let next = zooms.first { $0.end > time }
+        let end = min(time + Self.addedZoomLength, next?.start ?? selection.duration)
+        guard end - time >= ZoomLaneView.minimumLength else { return NSSound.beep() }
+        let zoom = ZoomSegment(
+            id: UUID(), start: time, end: end, level: ZoomLevels.defaultLevel,
+            spot: renderer.pointerSpot(at: time) ?? CGPoint(x: 0.5, y: 0.5), follow: .lockedThenPans
+        )
+        document.apply { $0.zooms.append(zoom) }
+        select([zoom.id])
+    }
+
+    private func autoZoom() {
+        let made = AutoZoom.segments(renderer.autoZoomInput(), existing: zooms)
+        guard !made.isEmpty else { return showCaption("No clicks to zoom into") }
+        document.apply { $0.zooms += made }
+        select(Set(made.map(\.id)))
+    }
+
+    private func changeSelectedZooms(_ change: @escaping (inout ZoomSegment) -> Void) {
+        let ids = selectedZooms
+        document.apply { state in
+            for index in state.zooms.indices where ids.contains(state.zooms[index].id) { change(&state.zooms[index]) }
+        }
+    }
+
+    private func applyLevelToAll() {
+        guard let level = selectedZoomList.first?.level else { return }
+        document.apply { state in
+            for index in state.zooms.indices { state.zooms[index].level = level }
+        }
+    }
+
+    @objc private func previewClickGesture(_ recognizer: NSClickGestureRecognizer) {
+        previewClicked(at: recognizer.location(in: playerView))
+    }
+
+    func previewClicked(at point: CGPoint) {
+        guard selectedZooms.count == 1, let id = selectedZooms.first, playerView.bounds.width > 0, playerView.bounds.height > 0 else { return }
+        let visible = renderer.visibleRect(at: playhead)
+        let spot = CGPoint(
+            x: min(max(visible.minX + point.x / playerView.bounds.width * visible.width, 0), 1),
+            y: min(max(visible.minY + point.y / playerView.bounds.height * visible.height, 0), 1)
+        )
+        document.apply { state in
+            guard let index = state.zooms.firstIndex(where: { $0.id == id }) else { return }
+            state.zooms[index].spot = spot
+        }
+    }
+
+    private func showCaption(_ text: String) {
+        captionLabel.stringValue = text
+        captionHost.isHidden = false
+        captionHide?.cancel()
+        captionHide = Task { [weak self] in
+            try? await Task.sleep(for: Self.captionDuration)
+            guard !Task.isCancelled else { return }
+            self?.captionHost.isHidden = true
+        }
+    }
+
+    private func redrawPausedFrame() {
+        guard !isPlaying, let item = player.currentItem, let copy = item.videoComposition?.mutableCopy() as? AVVideoComposition else { return }
+        item.videoComposition = copy
+    }
+
+    private func documentChanged() {
+        if renderer.zooms != zooms {
+            renderer.setZooms(zooms)
+            redrawPausedFrame()
+        }
+        transport.update(canUndo: document.canUndo, canRedo: document.canRedo)
+        let ids = Set(zooms.map(\.id))
+        if !selectedZooms.isSubset(of: ids) { select(selectedZooms.intersection(ids), seeking: false) }
+        inspector.show(selectedZoomList)
+        player.currentItem?.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
+        let clamped = selection.clampPlayhead(playhead)
+        if clamped != playhead { pauseAndSeek(to: clamped) } else { refresh() }
     }
 
     private func scrub(to time: Double) {
@@ -335,6 +520,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private func refresh() {
         let range = selection.range
         timeline.update(duration: selection.duration, range: range, playhead: playhead)
+        zoomLane.duration = selection.duration
+        zoomLane.zooms = zooms
         transport.update(isPlaying: isPlaying, elapsed: playhead - range.lowerBound, total: range.upperBound - range.lowerBound)
     }
 }
@@ -350,6 +537,9 @@ final class EditorWindow: NSWindow {
     var onSave: () -> Void = {}
     var onCancel: () -> Void = {}
     var onStep: (Double) -> Void = { _ in }
+    var onUndo: () -> Void = {}
+    var onRedo: () -> Void = {}
+    var onAddZoom: () -> Void = {}
     private let frameDuration: Double
 
     init(contentSize: CGSize, frameDuration: Double) {
@@ -365,6 +555,10 @@ final class EditorWindow: NSWindow {
             return onStep(direction * (modifiers == .shift ? 1 : frameDuration))
         }
         guard modifiers.isEmpty else { return super.sendEvent(event) }
+        if event.charactersIgnoringModifiers?.lowercased() == "z" {
+            if !event.isARepeat { onAddZoom() }
+            return
+        }
         switch event.keyCode {
         case Self.space: if !event.isARepeat { onPlayPause() }
         case Self.escape: onCancel()
@@ -373,12 +567,12 @@ final class EditorWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
-            return super.performKeyEquivalent(with: event)
-        }
-        switch event.charactersIgnoringModifiers {
-        case "s": onSave()
-        case "w": onCancel()
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch (modifiers, event.charactersIgnoringModifiers?.lowercased()) {
+        case (.command, "s"): onSave()
+        case (.command, "w"): onCancel()
+        case (.command, "z"): onUndo()
+        case ([.command, .shift], "z"): onRedo()
         default: return super.performKeyEquivalent(with: event)
         }
         return true
