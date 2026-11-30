@@ -3,7 +3,6 @@ import LunettaCapture
 import LunettaCore
 import KeyboardShortcuts
 import SwiftUI
-import UniformTypeIdentifiers
 
 @main
 struct LunettaApp: App {
@@ -243,15 +242,11 @@ final class AppState {
         editing.edit(upload, on: screen)
     }
 
-    nonisolated static func opensInTheEditor(_ file: URL) -> Bool {
-        UTType(filenameExtension: file.pathExtension)?.conforms(to: .mpeg4Movie) == true
-    }
-
     /// Lunetta has no Dock icon, so it isn't active when Finder hands it a file; activating now, while Finder's open
     /// still lends it focus, keeps the editor from opening behind Finder.
     func open(_ files: [URL]) {
-        let videos = files.filter(Self.opensInTheEditor)
-        let rejected = files.filter { !Self.opensInTheEditor($0) }.map(\.lastPathComponent)
+        let videos = files.filter(EditorOpening.opens)
+        let rejected = files.filter { !EditorOpening.opens($0) }.map(\.lastPathComponent)
         if !videos.isEmpty {
             if let screen = screenUnderPointer {
                 NSApplication.shared.activate()

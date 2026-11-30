@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import LunettaCore
+import UniformTypeIdentifiers
 
 enum EditorOpeningError: LocalizedError, Equatable {
     case noVideo(file: String)
@@ -21,6 +22,10 @@ enum EditorOpeningError: LocalizedError, Equatable {
 
 @MainActor
 enum EditorOpening {
+    nonisolated static func opens(_ file: URL) -> Bool {
+        UTType(filenameExtension: file.pathExtension)?.conforms(to: .mpeg4Movie) == true
+    }
+
     static func project(for file: URL, store: ProjectStore, settings: LunettaSettings, now: Date) async throws -> RecordingProject {
         guard let id = ProjectLink.read(file) else {
             return try await importing(file, as: UUID(), into: store, settings: settings, now: now)

@@ -24,9 +24,9 @@ import Testing
 
 @MainActor @Test func openWithTakesMPEG4MoviesOnly() {
     for name in ["Recording.mp4", "Clip.m4v", "RECORDING.MP4"] {
-        #expect(AppState.opensInTheEditor(URL(filePath: "/tmp/\(name)")), "\(name)")
+        #expect(EditorOpening.opens(URL(filePath: "/tmp/\(name)")), "\(name)")
     }
     for name in ["Clip.mov", "Voice.m4a", "Clip.mpeg4", "capture.png", "README"] {
-        #expect(!AppState.opensInTheEditor(URL(filePath: "/tmp/\(name)")), "\(name)")
+        #expect(!EditorOpening.opens(URL(filePath: "/tmp/\(name)")), "\(name)")
     }
 }

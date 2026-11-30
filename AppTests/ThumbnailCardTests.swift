@@ -350,13 +350,16 @@ private final class FailureBox: Sendable {
     #expect(presenter.count == 1)
 }
 
-@MainActor @Test func aVideoCardOffersEditAndAScreenshotCardDoesnt() throws {
+@MainActor @Test func anMP4CardOffersEditAndAScreenshotOrMovieCardDoesnt() throws {
     let thumbnail = try image(width: 48, height: 32, opaque: CGRect(x: 0, y: 0, width: 48, height: 32))
     let video = ThumbnailView(url: URL(fileURLWithPath: "/tmp/Recording.mp4"), thumbnail: thumbnail, isVideo: true, fullPixelSize: nil)
     let screenshot = ThumbnailView(url: URL(fileURLWithPath: "/tmp/capture.png"), thumbnail: thumbnail, isVideo: false, fullPixelSize: nil)
 
+    let compressedMovie = ThumbnailView(url: URL(fileURLWithPath: "/tmp/Copied.mov"), thumbnail: thumbnail, isVideo: true, fullPixelSize: nil)
+
     #expect(actionLabels(in: video) == ["Copy", "Upload", "Save As…", "Edit"])
     #expect(actionLabels(in: screenshot) == ["Copy", "Upload", "Save As…", "Annotate", "Pin to Screen"])
+    #expect(actionLabels(in: compressedMovie) == ["Copy", "Upload", "Save As…"], "the editor opens MP4s only, like Open With")
     #expect(ThumbnailView.Action.edit.readsTheFile)
 }
 

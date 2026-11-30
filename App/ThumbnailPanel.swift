@@ -1076,17 +1076,18 @@ final class ThumbnailView: NSView, NSDraggingSource {
         // One capsule, not loose glass buttons: loose ones vanish over busy captures.
         let upload = button("icloud.and.arrow.up", "Upload", .upload)
         uploadButton = upload
-        // The annotation editor and a pinned panel work on still images, so a video card has Edit instead of Annotate and Pin.
+        // The annotation editor and a pinned panel work on still images, and the recording editor opens what Open With
+        // does, so an MP4 card has Edit instead of Annotate and Pin, and any other video neither.
+        let fileButtons = if isVideo {
+            EditorOpening.opens(url) ? [button("timeline.selection", "Edit", .edit)] : []
+        } else {
+            [button("pencil.tip.crop.circle", "Annotate", .annotate), button("pin", "Pin to Screen", .pin)]
+        }
         let actionButtons = [
             button("doc.on.doc", "Copy", .copy),
             upload,
             button("square.and.arrow.down", "Save As…", .saveAs),
-        ] + (isVideo ? [
-            button("timeline.selection", "Edit", .edit),
-        ] : [
-            button("pencil.tip.crop.circle", "Annotate", .annotate),
-            button("pin", "Pin to Screen", .pin),
-        ])
+        ] + fileButtons
         // AppKit shows no tooltip for an inactive app's window, and Lunetta is never active while a card is up (#91).
         for actionButton in actionButtons {
             actionButton.onHoverChange = { [weak self] button, hovered in self?.showActionLabel(for: button, hovered: hovered) }
