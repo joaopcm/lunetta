@@ -619,6 +619,23 @@ private struct RenderCrashed: LocalizedError {
         #expect(studio.problems.isEmpty)
     }
 
+    @Test func aFileThatFailedToOpenCanBeOpenedAgain() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let file = studio.root.appending(path: "Notes.mp4")
+        try Data("not a video".utf8).write(to: file)
+        let editing = studio.editing(upload: noUpload, onProblem: { [studio] in studio.problems.append($0) })
+        let screen = try #require(NSScreen.screens.first)
+        let cantOpen = "Lunetta couldn't open Notes.mp4 in the editor: Cannot Open"
+
+        editing.edit(file: file, on: screen)
+        try #require(await eventually { studio.problems.count == 1 })
+        editing.edit(file: file, on: screen)
+
+        #expect(await eventually { studio.problems.count == 2 })
+        #expect(studio.problems == [cantOpen, cantOpen])
+    }
+
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }
