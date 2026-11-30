@@ -139,11 +139,13 @@ private struct RenderCrashed: LocalizedError {
         let editing = studio.editing(upload: noUpload)
 
         project.trim = 0.2...0.8
+        let beforeSaving = Date()
         let job = try #require(editing.save(project))
 
         let stored = try studio.store.load(project.id)
         #expect(stored.trim == 0.2...0.8)
         #expect(stored.renderedAt == nil)
+        #expect(try #require(stored.editedAt) >= beforeSaving)
         #expect(job.project.output.file == project.output.file)
         await job.finished()
         #expect(job.phase == .done(nil))

@@ -92,6 +92,20 @@ struct ProjectStoreTests {
         #expect(try store.load(freshUnrendered.id) == freshUnrendered)
     }
 
+    @Test func sweepKeepsAnOldRecordingEditedRecentlyThatHasntRenderedYet() throws {
+        let store = ProjectStore(root: makeRoot())
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-100)
+        var edited = project(createdAt: now.addingTimeInterval(-500))
+        edited.editedAt = now.addingTimeInterval(-10)
+        var staleEdit = project(createdAt: now.addingTimeInterval(-500))
+        staleEdit.editedAt = now.addingTimeInterval(-200)
+        for project in [edited, staleEdit] { try store.create(project) }
+
+        #expect(store.sweep(olderThan: cutoff) == [staleEdit.id])
+        #expect(try store.load(edited.id) == edited)
+    }
+
     @Test func sweepDeletesOldFoldersThatNeverGotAProject() throws {
         let root = makeRoot()
         let store = ProjectStore(root: root)

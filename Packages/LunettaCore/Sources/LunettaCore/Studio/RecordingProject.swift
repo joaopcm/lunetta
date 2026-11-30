@@ -79,6 +79,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
     public var output: ProjectOutput
     public var renderedAt: Date?
     public var renderFailedAt: Date?
+    public var editedAt: Date?
     public var trim: ClosedRange<Double>?
     public var origin: ProjectOrigin
 
@@ -94,6 +95,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         output: ProjectOutput,
         renderedAt: Date? = nil,
         renderFailedAt: Date? = nil,
+        editedAt: Date? = nil,
         trim: ClosedRange<Double>? = nil,
         origin: ProjectOrigin = .recorded
     ) {
@@ -108,6 +110,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         self.output = output
         self.renderedAt = renderedAt
         self.renderFailedAt = renderFailedAt
+        self.editedAt = editedAt
         self.trim = trim
         self.origin = origin
     }
@@ -125,6 +128,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         output = try container.decode(ProjectOutput.self, forKey: .output)
         renderedAt = try container.decodeIfPresent(Date.self, forKey: .renderedAt)
         renderFailedAt = try container.decodeIfPresent(Date.self, forKey: .renderFailedAt)
+        editedAt = try container.decodeIfPresent(Date.self, forKey: .editedAt)
         trim = try container.decodeIfPresent(ClosedRange<Double>.self, forKey: .trim)
         origin = try container.decodeIfPresent(ProjectOrigin.self, forKey: .origin) ?? .recorded
     }

@@ -65,6 +65,16 @@ struct RecordingProjectTests {
         #expect(try RecordingProject.decode(trimmed.encoded(), file: "p.json") == trimmed)
     }
 
+    @Test func anEditTimeSurvivesARoundTripAndOlderFilesLoadWithoutOne() throws {
+        let project = project()
+        #expect(!String(decoding: try project.encoded(), as: UTF8.self).contains("editedAt"))
+        #expect(try RecordingProject.decode(project.encoded(), file: "p.json").editedAt == nil)
+
+        var edited = project
+        edited.editedAt = Date(timeIntervalSinceReferenceDate: 2000)
+        #expect(try RecordingProject.decode(edited.encoded(), file: "p.json") == edited)
+    }
+
     @Test func aVersion3ProjectNamesTheVersionItCantRead() throws {
         let error = try #require(throws: ProjectError.self) {
             try RecordingProject.decode(Data(#"{"schemaVersion": 3}"#.utf8), file: "p.json")

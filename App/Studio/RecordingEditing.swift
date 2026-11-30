@@ -79,6 +79,7 @@ final class RecordingEditing {
     @discardableResult
     func save(_ edited: RecordingProject) -> RenderJob? {
         var project = edited
+        project.editedAt = Date()
         project.renderedAt = nil
         project.renderFailedAt = nil
         do {
