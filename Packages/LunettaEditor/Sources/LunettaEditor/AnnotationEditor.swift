@@ -46,10 +46,8 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
     static let redoSymbol = "arrow.uturn.forward"
 
     private static let tools = toolGroups.flatMap { $0 }
-    private static let chromeMargin: CGFloat = 16
     private static let imageMargin: CGFloat = 24
     private static let captionGap: CGFloat = 8
-    private static let dockSpacing: CGFloat = 8
     private static let captionFadeOut: TimeInterval = 0.2
     private static let sliderReveal: TimeInterval = 0.2
     private static let captionFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
@@ -163,7 +161,7 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
     // MARK: Layout
 
     private static var canvasInsets: NSEdgeInsets {
-        let dockTop = chromeMargin + Glass.toolbarHeight
+        let dockTop = Glass.chromeMargin + Glass.toolbarHeight
         let captionTop = dockTop + captionGap + Glass.capsuleHeight
         return NSEdgeInsets(
             top: titlebarHeight + imageMargin / 2,
@@ -234,7 +232,7 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
         // One dock in the middle: capture cards sit in a screen corner above every window, so a Save button in the
         // corner of a screen-sized editor ended up under the card (UI test run 45724644945).
         let dock = NSStackView(views: [history, colors, tools, saving])
-        dock.spacing = Self.dockSpacing
+        dock.spacing = Glass.dockSpacing
         self.dock = dock
 
         let content = NSView()
@@ -252,9 +250,9 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
             canvas.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             dockCenter,
-            dock.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Self.chromeMargin),
-            dock.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Self.chromeMargin),
-            dock.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Self.chromeMargin),
+            dock.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Glass.chromeMargin),
+            dock.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Glass.chromeMargin),
+            dock.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -Glass.chromeMargin),
             capsule.leadingAnchor.constraint(equalTo: captionHost.leadingAnchor),
             capsule.trailingAnchor.constraint(equalTo: captionHost.trailingAnchor),
             capsule.topAnchor.constraint(equalTo: captionHost.topAnchor),
@@ -262,8 +260,8 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
             captionHost.heightAnchor.constraint(equalToConstant: Glass.capsuleHeight),
             captionHost.widthAnchor.constraint(equalTo: captionLabel.widthAnchor, constant: 16),
             captionHost.bottomAnchor.constraint(equalTo: tools.topAnchor, constant: -Self.captionGap),
-            captionHost.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Self.chromeMargin),
-            captionHost.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Self.chromeMargin),
+            captionHost.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: Glass.chromeMargin),
+            captionHost.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Glass.chromeMargin),
         ])
         return content
     }
@@ -303,7 +301,7 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
         zoomControl = capsule
         // Accessories are sized by frame, so the capsule's width is added up rather than measured.
         let width = SliderDrawer.sliderWidth + SliderDrawer.inset + ceil(widestPercent) + 2 * Glass.titlePadding
-        let host = NSView(frame: CGRect(x: 0, y: 0, width: width + Self.chromeMargin, height: Self.titlebarHeight))
+        let host = NSView(frame: CGRect(x: 0, y: 0, width: width + Glass.chromeMargin, height: Self.titlebarHeight))
         capsule.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(capsule)
         NSLayoutConstraint.activate([

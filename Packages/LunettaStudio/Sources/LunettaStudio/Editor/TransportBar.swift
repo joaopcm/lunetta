@@ -1,40 +1,52 @@
 import AppKit
+import LunettaUI
 
 final class TransportBar: NSView {
-    private static let horizontalInset: CGFloat = 12
+    private static let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
 
     var onPlayPause: () -> Void = {}
     var onSave: () -> Void = {}
-    var onCancel: () -> Void = {}
 
-    private let playButton = NSButton()
+    let playButton = GlassButton()
+    let saveButton = GlassButton()
     private let timeLabel = NSTextField(labelWithString: "")
-    private lazy var saveButton = NSButton(title: "Save", target: self, action: #selector(save))
-    private lazy var cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancel))
 
     var timeText: String { timeLabel.stringValue }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        playButton.bezelStyle = .accessoryBarAction
+        playButton.title = ""
         playButton.isBordered = false
+        playButton.imagePosition = .imageOnly
         playButton.target = self
         playButton.action = #selector(playPause)
         timeLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         timeLabel.textColor = .secondaryLabelColor
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = NSStackView(views: [playButton, timeLabel, spacer, cancelButton, saveButton])
-        row.orientation = .horizontal
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalInset),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalInset),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        saveButton.isBordered = false
+        saveButton.tint = .white
+        saveButton.attributedTitle = NSAttributedString(string: "Save", attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
+            .foregroundColor: NSColor.white,
         ])
+        saveButton.setAccessibilityLabel("Save")
+        saveButton.target = self
+        saveButton.action = #selector(save)
         update(isPlaying: false, elapsed: 0, total: 0)
+
+        let dock = NSStackView(views: [
+            Glass.toolbar([playButton, timeLabel], blending: .withinWindow),
+            Glass.toolbar([saveButton], tint: .controlAccentColor, blending: .withinWindow),
+        ])
+        dock.spacing = Glass.dockSpacing
+        dock.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(dock)
+        NSLayoutConstraint.activate([
+            dock.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dock.trailingAnchor.constraint(equalTo: trailingAnchor),
+            dock.topAnchor.constraint(equalTo: topAnchor),
+            dock.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
     }
 
     @available(*, unavailable)
@@ -43,8 +55,10 @@ final class TransportBar: NSView {
     }
 
     func update(isPlaying: Bool, elapsed: Double, total: Double) {
-        let symbol = isPlaying ? "pause.fill" : "play.fill"
-        playButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: isPlaying ? "Pause" : "Play")
+        let label = isPlaying ? "Pause" : "Play"
+        playButton.image = NSImage(systemSymbolName: isPlaying ? "pause.fill" : "play.fill", accessibilityDescription: label)?
+            .withSymbolConfiguration(Self.symbolConfiguration)
+        playButton.setAccessibilityLabel(label)
         timeLabel.stringValue = "\(Self.minutesAndSeconds(elapsed)) / \(Self.minutesAndSeconds(total))"
     }
 
@@ -55,5 +69,4 @@ final class TransportBar: NSView {
 
     @objc private func playPause() { onPlayPause() }
     @objc private func save() { onSave() }
-    @objc private func cancel() { onCancel() }
 }

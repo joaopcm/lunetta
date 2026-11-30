@@ -335,6 +335,33 @@ private final class Calls {
         #expect(timeline.time(atX: timeline.x(at: 0) + 8) > 0)
     }
 
+    @Test func theDockHasPlayAndSaveAndNoCancel() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+
+        let titles = editor.transport.allSubviews.compactMap { ($0 as? NSButton)?.title }.filter { !$0.isEmpty }
+        #expect(titles == ["Save"])
+        #expect(editor.transport.playButton.accessibilityLabel() == "Play")
+
+        editor.timeline.onMoveEnd(3)
+        editor.transport.saveButton.performClick(nil)
+        #expect(calls.saved.map(\.trim) == [0...3])
+    }
+
+    @Test func thePlayButtonLabelFollowsPlayback() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.transport.playButton.performClick(nil)
+        #expect(editor.isPlaying)
+        #expect(editor.transport.playButton.accessibilityLabel() == "Pause")
+    }
+
     @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {
         let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
 
@@ -342,5 +369,11 @@ private final class Calls {
 
         #expect(area == CGSize(width: 907, height: 510), "1920x1080 pt fitted to 0.6 of 1512 wide is 907.2x510.3")
         #expect(RecordingEditor.previewArea(for: PixelSize(width: 320, height: 240), scale: 2, visible: macBookAir) == CGSize(width: 160, height: 120))
+    }
+}
+
+extension NSView {
+    var allSubviews: [NSView] {
+        subviews + subviews.flatMap(\.allSubviews)
     }
 }

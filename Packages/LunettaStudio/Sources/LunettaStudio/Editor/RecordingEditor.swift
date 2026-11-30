@@ -102,7 +102,6 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         window.onCancel = { [weak self] in self?.cancel() }
         transport.onPlayPause = { [weak self] in self?.togglePlayback() }
         transport.onSave = { [weak self] in self?.save() }
-        transport.onCancel = { [weak self] in self?.cancel() }
         timeline.onMoveStart = { [weak self] in self?.moveStart(to: $0) }
         timeline.onMoveEnd = { [weak self] in self?.moveEnd(to: $0) }
         timeline.onScrub = { [weak self] in self?.scrub(to: $0) }

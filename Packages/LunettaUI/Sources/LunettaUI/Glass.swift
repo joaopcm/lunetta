@@ -9,6 +9,8 @@ public enum Glass {
     private static let toolbarInset: CGFloat = 2
     public static let titlePadding: CGFloat = 10
     private static let groupSpacing: CGFloat = 6
+    public static let chromeMargin: CGFloat = 16
+    public static let dockSpacing: CGFloat = 8
 
     /// `.behindWindow` blurs the desktop under a transparent panel; chrome floating over a window's own
     /// content needs `.withinWindow`. macOS 26 glass picks this itself.
