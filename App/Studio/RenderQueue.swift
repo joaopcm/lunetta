@@ -17,6 +17,10 @@ enum RenderPhase: Equatable {
         case .queued, .rendering, .compressing: false
         }
     }
+
+    var isDone: Bool {
+        if case .done = self { true } else { false }
+    }
 }
 
 @MainActor @Observable

@@ -85,8 +85,8 @@ final class AppState {
                 guard let self else { throw UploadError.notConfigured }
                 return try await self.bucket.upload(url, replacing: earlier)
             },
-            onUploaded: { [weak self] uploaded, replaced, projectID in
-                self?.uploads.announce(uploaded, replacing: replaced, projectID: projectID)
+            onUploaded: { [weak self] uploaded, replacedLink, projectID in
+                self?.uploads.announce(uploaded, replacingLink: replacedLink, projectID: projectID)
             }
         )
         clipboardCompressor = ClipboardCompressor(

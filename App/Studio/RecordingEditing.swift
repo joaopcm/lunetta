@@ -75,16 +75,9 @@ final class RecordingEditing {
             return nil
         }
         let job = queue.enqueue(project)
-        thumbnail.rerender(project.output.file, job: job, uploadedAs: uploaded(project))
+        thumbnail.rerender(project.output.file, job: job, sharedAs: history.record(forProject: project.id))
         editors[project.id]?.close()
         return job
-    }
-
-    /// A record gets its project from `UploadHistory.add(_:projectID:)`, which always records the bucket; only a
-    /// hand-edited history has one without, and that doesn't go up again.
-    private func uploaded(_ project: RecordingProject) -> UploadedCapture? {
-        guard let record = history.record(forProject: project.id), let bucket = record.bucket else { return nil }
-        return UploadedCapture(key: record.key, link: record.link, bucket: bucket)
     }
 
     /// `onClose` runs inside the editor's own window close; free it on the next turn.

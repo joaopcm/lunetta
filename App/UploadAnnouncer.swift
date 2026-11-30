@@ -7,10 +7,10 @@ struct UploadAnnouncer {
     let copyLink: @MainActor (String) throws -> Void
     let toast: @MainActor (String) -> Void
 
-    func announce(_ uploaded: UploadedCapture, replacing replaced: UploadedCapture?, projectID: UUID?) {
+    func announce(_ uploaded: UploadedCapture, replacingLink replacedLink: URL?, projectID: UUID?) {
         history.add(uploaded, projectID: projectID)
         let link = uploaded.link.absoluteString
-        let linkChanged = replaced.map { $0.link != uploaded.link } ?? false
+        let linkChanged = replacedLink.map { $0 != uploaded.link } ?? false
         do {
             try copyLink(link)
             toast(linkChanged ? "Link changed: \(link) copied" : "Link copied")
