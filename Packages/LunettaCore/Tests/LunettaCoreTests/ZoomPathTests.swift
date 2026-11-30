@@ -11,7 +11,7 @@ private func scene(pointer: CGPoint? = nil) -> ZoomScene {
 }
 
 private extension CGFloat {
-    func isClose(to other: CGFloat) -> Bool { abs(self - other) < 1e-3 }
+    func isClose(to other: CGFloat) -> Bool { (self - other).magnitude < 1e-3 }
 }
 
 private extension CGRect {
