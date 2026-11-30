@@ -105,7 +105,7 @@ private let archiveBucket = BucketIdentity(endpoint: URL(string: "https://s3.us-
         thumbnail = ThumbnailPresenter(
             settings: settings,
             upload: upload,
-            onUploaded: { announcer.announce($0, replacingLink: $1, projectID: $2) },
+            onUploaded: { announcer.announce($0, replacingLink: $1, projectID: $2, resumedEdit: $3) },
             pointerLocation: { offScreen },
             reportProblem: { [weak self] in self?.problems.append("\($0): \($1)") }
         )
@@ -419,7 +419,9 @@ private struct RenderCrashed: LocalizedError {
         #expect(announced.map(\.project.id) == [unshared.id])
         #expect(await eventually { studio.toasts.count == 1 })
         #expect(studio.replacing == [earlier])
-        #expect(studio.toasts == ["Link copied"])
+        #expect(studio.toasts == ["Uploaded the edit of Recording.mp4"])
+        #expect(studio.copiedLinks.isEmpty, "a launch hours after the save must not replace what's on the clipboard")
+        #expect(studio.history.record(forProject: shared.id)?.key == "shots/Rec.mp4")
         #expect(studio.thumbnail.urls == [shared.output.file])
     }
 

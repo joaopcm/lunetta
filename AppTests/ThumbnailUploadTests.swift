@@ -35,7 +35,7 @@ private let shotsUpload = UploadedCapture(
             log.files.append(file)
             return uploaded
         },
-        onUploaded: { uploaded, _, _ in log.reported.append(uploaded) },
+        onUploaded: { uploaded, _, _, _ in log.reported.append(uploaded) },
         pointerLocation: { offScreen }
     )
     let png = try writePNG()
@@ -50,7 +50,7 @@ private let shotsUpload = UploadedCapture(
 
 @MainActor @Test func uploadAfterCaptureOffLeavesTheCaptureOnThisMac() async throws {
     let settings = LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory)
-    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _ in }, pointerLocation: { offScreen })
+    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _, _ in }, pointerLocation: { offScreen })
 
     presenter.show(try writePNG())
     try await Task.sleep(for: .milliseconds(200))
@@ -85,7 +85,7 @@ private let shotsUpload = UploadedCapture(
             for await _ in bucketAnswers.stream { break }
             return uploaded
         },
-        onUploaded: { uploaded, _, _ in reported.continuation.yield(uploaded) },
+        onUploaded: { uploaded, _, _, _ in reported.continuation.yield(uploaded) },
         autoDismissDelay: .milliseconds(100),
         pointerLocation: { offScreen }
     )
@@ -112,7 +112,7 @@ private let shotsUpload = UploadedCapture(
             log.replacing.append(earlier)
             return shotsUpload
         },
-        onUploaded: { uploaded, _, _ in log.reported.append(uploaded) },
+        onUploaded: { uploaded, _, _, _ in log.reported.append(uploaded) },
         pointerLocation: { offScreen }
     )
     let png = try writePNG()
@@ -141,7 +141,7 @@ private let shotsUpload = UploadedCapture(
             }
             return shotsUpload
         },
-        onUploaded: { uploaded, _, _ in log.reported.append(uploaded) },
+        onUploaded: { uploaded, _, _, _ in log.reported.append(uploaded) },
         pointerLocation: { offScreen }
     )
     let png = try writePNG()
@@ -160,7 +160,7 @@ private let shotsUpload = UploadedCapture(
 
 @MainActor @Test func savingAnnotationsOnACaptureNeverUploadedKeepsItOnThisMac() async throws {
     let settings = LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory)
-    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _ in }, pointerLocation: { offScreen })
+    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _, _ in }, pointerLocation: { offScreen })
     let png = try writePNG()
     presenter.show(png)
 

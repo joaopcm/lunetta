@@ -26,6 +26,7 @@ enum RenderPhase: Equatable {
 @MainActor @Observable
 final class RenderJob {
     let project: RecordingProject
+    let resumedAtLaunch: Bool
     private(set) var phase: RenderPhase = .queued
     fileprivate(set) var compressionFailure: String?
     fileprivate(set) var linkFailure: String?
@@ -34,8 +35,9 @@ final class RenderJob {
     @ObservationIgnored private weak var queue: RenderQueue?
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    fileprivate init(project: RecordingProject, queue: RenderQueue) {
+    fileprivate init(project: RecordingProject, queue: RenderQueue, resumedAtLaunch: Bool) {
         self.project = project
+        self.resumedAtLaunch = resumedAtLaunch
         self.queue = queue
     }
 
@@ -99,9 +101,7 @@ final class RenderQueue {
     }
 
     func enqueue(_ project: RecordingProject) -> RenderJob {
-        let job = RenderJob(project: project, queue: self)
-        schedule(job)
-        return job
+        enqueue(project, resumedAtLaunch: false)
     }
 
     func hasUnfinishedRender(of projectID: UUID) -> Bool {
@@ -109,7 +109,13 @@ final class RenderQueue {
     }
 
     func resumePending() -> [RenderJob] {
-        store.pendingRenders().map(enqueue)
+        store.pendingRenders().map { enqueue($0, resumedAtLaunch: true) }
+    }
+
+    private func enqueue(_ project: RecordingProject, resumedAtLaunch: Bool) -> RenderJob {
+        let job = RenderJob(project: project, queue: self, resumedAtLaunch: resumedAtLaunch)
+        schedule(job)
+        return job
     }
 
     fileprivate func schedule(_ job: RenderJob) {

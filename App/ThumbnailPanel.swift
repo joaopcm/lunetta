@@ -64,7 +64,7 @@ final class ThumbnailPresenter {
     private var isRunningModal = false
     private let pointerLocation: @MainActor () -> CGPoint
     private let uploadFile: @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture
-    private let onUploaded: @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?) -> Void
+    private let onUploaded: @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?, _ resumedEdit: URL?) -> Void
     private let editRecording: @MainActor (URL, _ projectID: UUID?, NSScreen) -> Void
     private let pasteboard: NSPasteboard
     private let reportProblem: (@MainActor (_ title: String, _ message: String) -> Void)?
@@ -77,7 +77,7 @@ final class ThumbnailPresenter {
     init(
         settings: LunettaSettings,
         upload: @escaping @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture,
-        onUploaded: @escaping @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?) -> Void,
+        onUploaded: @escaping @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?, _ resumedEdit: URL?) -> Void,
         edit: @escaping @MainActor (URL, _ projectID: UUID?, NSScreen) -> Void = { _, _, _ in },
         autoDismissDelay: Duration = .seconds(6),
         pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
@@ -283,7 +283,7 @@ final class ThumbnailPresenter {
             }
             if !job.wasSuperseded {
                 if item.rendersAnEdit { showRenderedFrame(on: item) }
-                uploadAgainIfShared(item)
+                uploadAgainIfShared(item, resumedAtLaunch: job.resumedAtLaunch)
             }
             return releaseWaitingActions(of: item, isCapture: !job.wasSuperseded && !item.rendersAnEdit)
         case let .failed(reason):
@@ -585,7 +585,7 @@ final class ThumbnailPresenter {
         }
     }
 
-    private func upload(_ item: ThumbnailItem, closingCard: Bool) {
+    private func upload(_ item: ThumbnailItem, closingCard: Bool, resumedAtLaunch: Bool = false) {
         guard !item.isUploading else { return }
         item.isUploading = true
         refreshHover()
@@ -599,7 +599,7 @@ final class ThumbnailPresenter {
                 item.isUploading = false
                 if closingCard { remove(item) }
                 layout()
-                onUploaded(uploaded, replacedLink, item.render?.project.id)
+                onUploaded(uploaded, replacedLink, item.render?.project.id, resumedAtLaunch ? item.url : nil)
                 if item.uploadAgainWhenDone {
                     item.uploadAgainWhenDone = false
                     upload(item, closingCard: false)
@@ -626,11 +626,11 @@ final class ThumbnailPresenter {
     }
 
     /// An uploaded capture's link is already out, so new bytes, from saved annotations or an edit, go up behind that same link.
-    private func uploadAgainIfShared(_ item: ThumbnailItem) {
+    private func uploadAgainIfShared(_ item: ThumbnailItem, resumedAtLaunch: Bool = false) {
         if item.isUploading {
             item.uploadAgainWhenDone = true
         } else if item.uploaded != nil || item.linkFromAnUnknownBucket != nil {
-            upload(item, closingCard: false)
+            upload(item, closingCard: false, resumedAtLaunch: resumedAtLaunch)
         }
     }
 

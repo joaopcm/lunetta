@@ -101,8 +101,8 @@ final class AppState {
                 guard let self else { throw UploadError.notConfigured }
                 return try await self.bucket.upload(url, replacing: earlier)
             },
-            onUploaded: { [weak self] uploaded, replacedLink, projectID in
-                self?.uploads.announce(uploaded, replacingLink: replacedLink, projectID: projectID)
+            onUploaded: { [weak self] uploaded, replacedLink, projectID, resumedEdit in
+                self?.uploads.announce(uploaded, replacingLink: replacedLink, projectID: projectID, resumedEdit: resumedEdit)
             },
             edit: { [weak self] url, projectID, screen in self?.editing.edit(card: url, project: projectID, on: screen) }
         )
