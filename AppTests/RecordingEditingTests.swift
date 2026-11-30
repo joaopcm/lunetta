@@ -562,6 +562,26 @@ private struct RenderCrashed: LocalizedError {
         #expect(studio.toasts.isEmpty)
     }
 
+    @Test func aSharedEditThatFailsAgainAtLaunchShowsItsCardWithoutAnAlert() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.failure = RenderCrashed()
+        var project = try studio.recording()
+        project.trim = 0.2...0.8
+        project.renderedAt = nil
+        project.renderFailedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        try studio.store.save(project)
+        let earlier = UploadedCapture(key: "shots/Rec.mp4", link: URL(string: "https://shots.example.com/shots/Rec.mp4")!, bucket: shotsBucket)
+        studio.history.add(earlier, projectID: project.id)
+        let editing = studio.editing(upload: noUpload)
+
+        #expect(editing.resumePendingRenders().isEmpty)
+
+        #expect(await eventually { studio.thumbnail.statusTexts == ["Couldn't render"] })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(studio.problems.isEmpty)
+    }
+
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }

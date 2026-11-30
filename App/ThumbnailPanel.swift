@@ -291,6 +291,8 @@ final class ThumbnailPresenter {
             item.view.isFileReady = false
             item.actionsWhenFileIsReady = []
             refreshHover()
+            // A render that failed before resumes at every launch; the card says so without an alert each time.
+            guard !job.isRepeatFailure else { return }
             return showError("Lunetta couldn't render the recording", message: reason)
         }
         refreshHover()
