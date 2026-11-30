@@ -19,6 +19,8 @@ public final class TimelineView: NSView {
     public var onMoveStart: (Double) -> Void = { _ in }
     public var onMoveEnd: (Double) -> Void = { _ in }
     public var onScrub: (Double) -> Void = { _ in }
+    var onGestureBegan: () -> Void = {}
+    var onGestureEnded: () -> Void = {}
 
     private var duration: Double = 0
     private var range: ClosedRange<Double> = 0...0
@@ -136,6 +138,7 @@ public final class TimelineView: NSView {
         let toEnd = abs(point.x - end)
         if min(toStart, toEnd) <= Self.handleWidth {
             drag = toStart < toEnd ? .start(grabbedAtX: point.x, from: range.lowerBound) : .end(grabbedAtX: point.x, from: range.upperBound)
+            onGestureBegan()
         } else {
             drag = .scrub
             onScrub(time(atX: point.x))
@@ -153,6 +156,7 @@ public final class TimelineView: NSView {
     }
 
     public override func mouseUp(with event: NSEvent) {
+        if case .scrub = drag {} else if drag != nil { onGestureEnded() }
         drag = nil
     }
 }

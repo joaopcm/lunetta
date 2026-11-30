@@ -128,6 +128,80 @@ private final class Calls {
         }
     }
 
+    @Test func commandZUndoesATrim() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.timeline.onMoveStart(1)
+        #expect(editor.window.performKeyEquivalent(with: try key("z", keyCode: 6, modifiers: .command, in: editor.window)))
+        #expect(editor.selection.range == 0...4)
+        #expect(!editor.isDirty)
+
+        #expect(editor.window.performKeyEquivalent(with: try key("Z", keyCode: 6, modifiers: [.command, .shift], in: editor.window)))
+        #expect(editor.selection.range == 1...4)
+    }
+
+    @Test func aHandleDragIsOneUndoStep() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let timeline = editor.timeline
+        let grab = timeline.x(at: 4) + 4
+
+        timeline.mouseDown(with: try mouse(.leftMouseDown, atX: grab, on: timeline))
+        for x in [grab - 10, grab - 20, timeline.x(at: 2) + 4] {
+            timeline.mouseDragged(with: try mouse(.leftMouseDragged, atX: x, on: timeline))
+        }
+        timeline.mouseUp(with: try mouse(.leftMouseUp, atX: timeline.x(at: 2) + 4, on: timeline))
+        #expect(abs(editor.selection.range.upperBound - 2) < 1e-9)
+
+        editor.undo()
+        #expect(editor.selection.range == 0...4)
+    }
+
+    @Test func undoMovesThePlaybackEndWithTheTrim() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.timeline.onMoveEnd(3)
+        editor.undo()
+
+        #expect(editor.playbackEnd == 4)
+    }
+
+    @Test func savingWritesZoomsIntoTheProject() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+
+        editor.document.apply { $0.zooms.append(ZoomSegment(id: UUID(), start: 1, end: 2, level: 2, spot: CGPoint(x: 0.5, y: 0.5), follow: .locked)) }
+        #expect(editor.isDirty)
+        editor.save()
+
+        #expect(calls.saved.last?.zooms.count == 1)
+        #expect(calls.saved.last?.zooms == editor.zooms)
+        #expect(!editor.isDirty)
+    }
+
+    @Test func aSavedProjectsZoomsReopenUnchanged() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.zooms = [ZoomSegment(id: UUID(), start: 1, end: 2, level: 2, spot: CGPoint(x: 0.5, y: 0.5), follow: .locked)]
+
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        #expect(editor.zooms == fixture.project.zooms)
+        #expect(!editor.isDirty)
+    }
+
     @Test func savingWithNoChangesJustCloses() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }

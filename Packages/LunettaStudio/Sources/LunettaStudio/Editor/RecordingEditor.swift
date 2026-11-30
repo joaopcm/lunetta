@@ -18,18 +18,19 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     // Measured on macOS 27: dock 197 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 156 pt under a 32 pt titlebar and 132 pt of chrome.
     static let minimumContentSize = CGSize(width: 480, height: 320)
 
-    public private(set) var selection: TrimSelection
-    public var isDirty: Bool { selection != savedSelection }
+    public var selection: TrimSelection { document.state.selection }
+    public var isDirty: Bool { document.isDirty }
+    var zooms: [ZoomSegment] { document.state.zooms }
 
     let window: EditorWindow
     let transport = TransportBar()
     let timeline = TimelineView()
     let timelinePanel: TimelinePanel
     let filmstrip: Filmstrip
+    let document: EditorDocument
     var confirmDiscard: @MainActor () -> DiscardChoice = RecordingEditor.askToDiscard
 
     private var project: RecordingProject
-    private var savedSelection: TrimSelection
     private let player: AVPlayer
     private let outputAspect: CGFloat
     private let playerView = AVPlayerView()
@@ -90,9 +91,11 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         self.project = project
         self.onSave = onSave
         self.onClose = onClose
-        selection = TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim)
-        savedSelection = selection
-        playhead = selection.range.lowerBound
+        document = EditorDocument(EditorState(
+            selection: TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim),
+            zooms: project.zooms
+        ))
+        playhead = document.state.selection.range.lowerBound
 
         let item = AVPlayerItem(asset: composition.asset)
         item.videoComposition = composition.videoComposition
@@ -105,7 +108,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         filmstrip = Filmstrip(asset: composition.screenOnly)
         outputAspect = CGFloat(composition.outputSize.width) / CGFloat(composition.outputSize.height)
         timeline.thumbnailAspect = outputAspect
-        window = EditorWindow(contentSize: contentSize, frameDuration: selection.minimumLength)
+        window = EditorWindow(contentSize: contentSize, frameDuration: document.state.selection.minimumLength)
         window.title = project.output.file.lastPathComponent
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -120,11 +123,16 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         window.onSave = { [weak self] in self?.save() }
         window.onCancel = { [weak self] in self?.cancel() }
         window.onStep = { [weak self] in self?.step(by: $0) }
+        window.onUndo = { [weak self] in self?.undo() }
+        window.onRedo = { [weak self] in self?.redo() }
+        document.onChange = { [weak self] in self?.documentChanged() }
         transport.onPlayPause = { [weak self] in self?.togglePlayback() }
         transport.onSave = { [weak self] in self?.save() }
         timeline.onMoveStart = { [weak self] in self?.moveStart(to: $0) }
         timeline.onMoveEnd = { [weak self] in self?.moveEnd(to: $0) }
         timeline.onScrub = { [weak self] in self?.scrub(to: $0) }
+        timeline.onGestureBegan = { [weak self] in self?.document.beginGesture() }
+        timeline.onGestureEnded = { [weak self] in self?.document.endGesture() }
 
         item.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
         let frame = CMTime(value: 1, timescale: CMTimeScale(project.output.frameRate.rawValue))
@@ -192,9 +200,18 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         guard isDirty else { return close() }
         player.pause()
         project.trim = selection.projectTrim
+        project.zooms = zooms
         refresh()
         guard onSave(project) else { return }
-        savedSelection = selection
+        document.markSaved()
+    }
+
+    func undo() {
+        document.undo()
+    }
+
+    func redo() {
+        document.redo()
     }
 
     public func close() {
@@ -245,7 +262,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
 
     private static func askToDiscard() -> DiscardChoice {
         let alert = NSAlert()
-        alert.messageText = "Discard your trim?"
+        alert.messageText = "Discard your changes?"
         alert.addButton(withTitle: "Discard").hasDestructiveAction = true
         alert.addButton(withTitle: "Keep Editing")
         return alert.runModal() == .alertFirstButtonReturn ? .discard : .keepEditing
@@ -291,14 +308,19 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     }
 
     private func moveStart(to time: Double) {
-        selection.moveStart(to: time)
+        document.apply { $0.selection.moveStart(to: time) }
         pauseAndSeek(to: selection.range.lowerBound)
     }
 
     private func moveEnd(to time: Double) {
-        selection.moveEnd(to: time)
-        player.currentItem?.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
+        document.apply { $0.selection.moveEnd(to: time) }
         pauseAndSeek(to: selection.range.upperBound)
+    }
+
+    private func documentChanged() {
+        player.currentItem?.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
+        let clamped = selection.clampPlayhead(playhead)
+        if clamped != playhead { pauseAndSeek(to: clamped) } else { refresh() }
     }
 
     private func scrub(to time: Double) {
@@ -350,6 +372,8 @@ final class EditorWindow: NSWindow {
     var onSave: () -> Void = {}
     var onCancel: () -> Void = {}
     var onStep: (Double) -> Void = { _ in }
+    var onUndo: () -> Void = {}
+    var onRedo: () -> Void = {}
     private let frameDuration: Double
 
     init(contentSize: CGSize, frameDuration: Double) {
@@ -373,12 +397,12 @@ final class EditorWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
-            return super.performKeyEquivalent(with: event)
-        }
-        switch event.charactersIgnoringModifiers {
-        case "s": onSave()
-        case "w": onCancel()
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch (modifiers, event.charactersIgnoringModifiers?.lowercased()) {
+        case (.command, "s"): onSave()
+        case (.command, "w"): onCancel()
+        case (.command, "z"): onUndo()
+        case ([.command, .shift], "z"): onRedo()
         default: return super.performKeyEquivalent(with: event)
         }
         return true
