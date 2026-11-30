@@ -34,37 +34,45 @@ final class Filmstrip {
         self.parallelism = parallelism
     }
 
-    func refresh(slots: [ClosedRange<Double>], maximumSize: CGSize, deliver: @escaping @MainActor ([CGImage?]) -> Void) {
+    func refresh(
+        slots: [ClosedRange<Double>], maximumSize: CGSize, generatingMissing: Bool = true, deliver: @escaping @MainActor ([CGImage?]) -> Void
+    ) {
         cancel()
         if maximumSize != cachedSize {
             cache = []
             cachedSize = maximumSize
         }
         self.deliver = deliver
-        let own = slots.map { slot in cache.first { slot.contains($0.time) } }
-        images = zip(slots, own).map { slot, own in own?.image ?? nearestCached(to: Self.middle(of: slot)) }
-        cache.removeAll { entry in !images.contains { $0 === entry.image } }
+        var unclaimed = cache
+        let own = slots.indices.map { index in
+            unclaimed.firstIndex { Self.span(index, of: slots, holds: $0.time) }.map { unclaimed.remove(at: $0).image }
+        }
+        images = slots.indices.map { own[$0] ?? nearestCached(to: Self.middle(of: slots[$0])) }
         deliver(images)
+        guard generatingMissing else { return }
 
+        cache.removeAll { entry in !images.contains { $0 === entry.image } }
         let missing = slots.indices.filter { own[$0] == nil }
-        guard let first = slots.first, !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return }
         let current = generation
         pending = missing.count
-        let tolerance = Self.time((first.upperBound - first.lowerBound) / 2)
-        generators = (0..<min(parallelism, missing.count)).map { _ in
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = maximumSize
-            generator.requestedTimeToleranceBefore = tolerance
-            generator.requestedTimeToleranceAfter = tolerance
-            return generator
-        }
-        for (order, index) in missing.enumerated() {
-            let requested = Self.middle(of: slots[index])
-            generators[order % generators.count].generateCGImagesAsynchronously(forTimes: [NSValue(time: Self.time(requested))]) { [weak self] _, image, actual, result, error in
-                let failure = result == .succeeded ? nil : error?.localizedDescription ?? "no image"
-                Task { @MainActor in
-                    self?.received(image, at: index, actual: actual.seconds, of: current, failure: failure, requested: requested)
+        for (tolerance, group) in Dictionary(grouping: missing, by: { Self.tolerance(of: slots[$0]) }) {
+            let lanes = (0..<min(parallelism, group.count)).map { _ in
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = maximumSize
+                generator.requestedTimeToleranceBefore = tolerance
+                generator.requestedTimeToleranceAfter = tolerance
+                return generator
+            }
+            generators += lanes
+            for (order, index) in group.enumerated() {
+                let requested = Self.middle(of: slots[index])
+                lanes[order % lanes.count].generateCGImagesAsynchronously(forTimes: [NSValue(time: Self.time(requested))]) { [weak self] _, image, actual, result, error in
+                    let failure = result == .succeeded ? nil : error?.localizedDescription ?? "no image"
+                    Task { @MainActor in
+                        self?.received(image, at: index, actual: actual.seconds, of: current, failure: failure, requested: requested)
+                    }
                 }
             }
         }
@@ -93,6 +101,17 @@ final class Filmstrip {
 
     private func nearestCached(to time: Double) -> CGImage? {
         cache.min { abs($0.time - time) < abs($1.time - time) }?.image
+    }
+
+    private static func span(_ index: Int, of slots: [ClosedRange<Double>], holds time: Double) -> Bool {
+        let slot = slots[index]
+        let isLast = index == slots.count - 1
+        return slot.lowerBound <= time && (time < slot.upperBound || isLast && time == slot.upperBound)
+    }
+
+    private static func tolerance(of slot: ClosedRange<Double>) -> CMTime {
+        let halfWidth = (slot.upperBound - slot.lowerBound) / 2
+        return CMTime(value: CMTimeValue((halfWidth * Double(ProjectComposition.nanoseconds)).rounded()), timescale: ProjectComposition.nanoseconds)
     }
 
     private static func middle(of slot: ClosedRange<Double>) -> Double {

@@ -116,8 +116,51 @@ import Testing
         filmstrip.refresh(slots: Self.eighths, maximumSize: Self.size) { delivered.append($0) }
         #expect(delivered.last?.count == 8)
         #expect(delivered.last?.allSatisfy { $0 != nil } == true, "the nearest cached frame stands in until its own arrives")
-        #expect(filmstrip.pending < 8, "slots holding a cached frame from their own span aren't asked for again")
+        #expect(filmstrip.pending == 4, "the four eighths holding a quarter's frame aren't asked for again")
         filmstrip.cancel()
+    }
+
+    @Test func aFrameOnTheEdgeBetweenTwoSlotsFillsOnlyOne() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let filmstrip = try await filmstrip(fixture)
+        _ = try await generate(filmstrip, [0...1, 1...2, 2...3, 3...4])
+
+        let strip = try await generate(filmstrip, Self.eighths)
+
+        let images = try #require(strip.last).compactMap { $0 }
+        #expect(images.count == 8)
+        #expect(Set(images.map(ObjectIdentifier.init)).count == 8, "every eighth shows its own frame")
+    }
+
+    @Test func aShortLastSlotIsAskedForWithinItsOwnSpan() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let filmstrip = try await filmstrip(fixture)
+
+        filmstrip.refresh(slots: [0...1.3, 1.3...2.6, 2.6...3.9, 3.9...4], maximumSize: Self.size) { _ in }
+
+        let tolerances = filmstrip.generators.map { $0.requestedTimeToleranceBefore.seconds }.sorted()
+        #expect(tolerances == [0.05, 0.65, 0.65, 0.65], "each slot's tolerance is half its own width")
+        #expect(filmstrip.generators.allSatisfy { $0.requestedTimeToleranceAfter == $0.requestedTimeToleranceBefore })
+        filmstrip.cancel()
+    }
+
+    @Test func fillingFromTheCacheAsksForNothingAndForgetsNothing() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let filmstrip = try await filmstrip(fixture)
+        _ = try await generate(filmstrip, Self.eighths)
+
+        var delivered: [[CGImage?]] = []
+        filmstrip.refresh(slots: [0...1, 1...2, 2...3, 3...4], maximumSize: Self.size, generatingMissing: false) { delivered.append($0) }
+        #expect(!filmstrip.isGenerating)
+        #expect(delivered.count == 1)
+        #expect(delivered.last?.count == 4)
+        #expect(delivered.last?.allSatisfy { $0 != nil } == true)
+
+        filmstrip.refresh(slots: Self.eighths, maximumSize: Self.size) { _ in }
+        #expect(!filmstrip.isGenerating, "frames the narrower strip didn't show are still cached for the wider one")
     }
 
     @Test func aStaleStripNeverReplacesANewerOne() async throws {

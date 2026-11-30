@@ -475,6 +475,52 @@ private final class Calls {
         #expect(!editor.filmstrip.isGenerating)
     }
 
+    private func slotCount(_ editor: RecordingEditor) -> Int {
+        let track = editor.timeline.trackSize
+        return FilmstripLayout.slots(duration: editor.selection.duration, trackWidth: track.width, slotWidth: editor.timeline.thumbnailSize.width).count
+    }
+
+    @Test func aLiveResizeLaysTheFilmstripOutForEachWidthFromCachedFramesThenMakesTheMissingOnesAtTheEnd() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+        let before = editor.timeline.thumbnails.count
+
+        NotificationCenter.default.post(name: NSWindow.willStartLiveResizeNotification, object: editor.window)
+        editor.window.setContentSize(CGSize(width: editor.window.frame.width * 2, height: editor.window.frame.height))
+
+        #expect(editor.timeline.thumbnails.count > before)
+        #expect(editor.timeline.thumbnails.count == slotCount(editor), "a slot for every thumbnail width of the track as it is now")
+        #expect(editor.timeline.thumbnails.allSatisfy { $0 != nil }, "cached frames stand in")
+        #expect(!editor.filmstrip.isGenerating, "nothing is made while the mouse is down")
+
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: editor.window)
+        #expect(editor.filmstrip.isGenerating)
+        try await wait { !editor.filmstrip.isGenerating }
+        #expect(editor.timeline.thumbnails.count == slotCount(editor))
+    }
+
+    @Test func restoringAMinimizedWindowCatchesTheFilmstripUp() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+
+        editor.window.orderOut(nil)
+        editor.window.setContentSize(CGSize(width: editor.window.frame.width * 2, height: editor.window.frame.height))
+        #expect(editor.timeline.thumbnails.count != slotCount(editor), "a hidden window isn't refreshed")
+        editor.window.orderFront(nil)
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: editor.window)
+
+        #expect(editor.timeline.thumbnails.count == slotCount(editor))
+        try await wait { !editor.filmstrip.isGenerating }
+    }
+
     @Test func aResizeAfterClosingStartsNothing() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }

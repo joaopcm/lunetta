@@ -40,6 +40,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var isClosed = false
+    private var isLiveResizing = false
 
     var isPlaying: Bool { player.rate != 0 }
     var playerTime: Double { player.currentTime().seconds }
@@ -209,12 +210,16 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         finish()
     }
 
+    public func windowWillStartLiveResize(_ notification: Notification) {
+        isLiveResizing = true
+    }
+
     public func windowDidResize(_ notification: Notification) {
-        guard !window.inLiveResize else { return }
-        refreshFilmstrip()
+        refreshFilmstrip(generatingMissing: !isLiveResizing)
     }
 
     public func windowDidEndLiveResize(_ notification: Notification) {
+        isLiveResizing = false
         refreshFilmstrip()
     }
 
@@ -222,14 +227,20 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         refreshFilmstrip()
     }
 
-    private func refreshFilmstrip() {
+    public func windowDidDeminiaturize(_ notification: Notification) {
+        refreshFilmstrip()
+    }
+
+    private func refreshFilmstrip(generatingMissing: Bool = true) {
         guard !isClosed, window.isVisible else { return }
         window.contentView?.layoutSubtreeIfNeeded()
         let thumbnail = timeline.thumbnailSize
         let scale = window.backingScaleFactor
         let slots = FilmstripLayout.slots(duration: selection.duration, trackWidth: timeline.trackSize.width, slotWidth: thumbnail.width)
         let maximumSize = CGSize(width: thumbnail.width * scale, height: thumbnail.height * scale)
-        filmstrip.refresh(slots: slots, maximumSize: maximumSize) { [weak self] in self?.timeline.thumbnails = $0 }
+        filmstrip.refresh(slots: slots, maximumSize: maximumSize, generatingMissing: generatingMissing) { [weak self] in
+            self?.timeline.thumbnails = $0
+        }
     }
 
     private static func askToDiscard() -> DiscardChoice {
