@@ -35,7 +35,7 @@ enum AccessibilityID {
     static let recordingStageCancel = "lunetta.recordingStage.cancel"
     static let scrollingStageDone = "lunetta.scrollingStage.done"
     static let scrollingStageCancel = "lunetta.scrollingStage.cancel"
-    static let scrollingStageStatus = "lunetta.scrollingStage.status"
+    static let scrollingStageThumbnail = "lunetta.scrollingStage.thumbnail"
     static let scrollingStageHeight = "lunetta.scrollingStage.height"
     static let pressedKeys = "lunetta.pressedKeys"
     static let cameraBubble = "lunetta.cameraBubble"

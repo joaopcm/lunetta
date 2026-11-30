@@ -378,12 +378,12 @@ private final class FakeStager: RecordingStaging {
 
 @MainActor
 private final class FakeScrollStager: ScrollStaging {
-    let previewPixelHeight = 100
+    let thumbnailPixelSize = (width: 16, maxHeight: 200)
     var answer: ScrollStageDecision?
     var expectedShows = 0
     var onPrepare: (@MainActor () -> Void)?
     private(set) var prepared: [(area: CGRect, display: DisplayInfo)] = []
-    private(set) var shown: [(update: StitchUpdate, preview: CGImage?)] = []
+    private(set) var shown: [(update: StitchUpdate, thumbnail: CGImage?)] = []
     private(set) var dismissCount = 0
     private(set) var lateShows = 0
     private var decided = false
@@ -400,12 +400,12 @@ private final class FakeScrollStager: ScrollStaging {
         await withCheckedContinuation { waiting = $0; resolveIfReady() }
     }
 
-    func show(_ update: StitchUpdate, preview: CGImage?) {
+    func show(_ update: StitchUpdate, thumbnail: CGImage?) {
         guard !decided else {
             lateShows += 1
             return
         }
-        shown.append((update, preview))
+        shown.append((update, thumbnail))
         resolveIfReady()
     }
 
@@ -2130,7 +2130,8 @@ private func savedImage(_ harness: Harness) throws -> CGImage {
     await harness.coordinator.run(.scrolling)
     #expect(stager.shown.count == 2)
     #expect(stager.shown.last?.update.height == scrollFrameHeight + 80)
-    #expect(stager.shown.last?.preview?.height == stager.previewPixelHeight)
+    #expect(stager.shown.last?.thumbnail?.width == stager.thumbnailPixelSize.width)
+    #expect(stager.shown.last?.thumbnail?.height == (scrollFrameHeight + 80) / 4)
 }
 
 @MainActor @Test func scrollingDoneBeforeAnyFrameCapturesTheArea() async throws {

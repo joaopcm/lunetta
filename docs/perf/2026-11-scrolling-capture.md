@@ -563,3 +563,30 @@ frame 0 and refused them all. The Task 4 harness restarted the stitcher after ev
 Fix: until the first scroll is stitched, a frame that doesn't match the first one becomes the first one. Nothing is
 committed yet, so nothing is lost. After that, a frame that doesn't match still raises `lostOverlap`. `focus-repaint`
 (rows 440..<1020 of frames 0 and 2 of that run, raw from the stream) is the fixture.
+
+## Live thumbnail
+
+The stage's 96 pt strip of the newest rows became a card outside the area's bottom-right corner with the whole capture
+scaled down (`Stitcher.thumbnail(width:maxHeight:)`). The card is the quick-access thumbnail's narrowest width (190 pt,
+so a 360 px image at 2x after its 5 pt rim) and grows up to the area's height, then keeps the newest rows.
+
+### thumbnail
+
+A 2800 px wide capture comes down 7.8x, so each thumbnail pixel covers about 61 source pixels. Sampling them all would
+cost what copying the whole capture costs; a fixed grid of samples per pixel costs what the thumbnail costs. Probe: the
+sampling loop as committed, ported to a standalone `swiftc -O` program (no CoreGraphics), a 2800 x 20,000 px source,
+a 360 px wide output, 1780 rows (an 890 pt area at 2x), median of 15, AMD Ryzen 7 3700X, Linux:
+
+| samples per pixel | 1780 rows | per row |
+| --- | --- | --- |
+| 1x1 | 11.3 ms | 6.3 us |
+| 2x2 | 14.5 ms | 8.2 us |
+| 4x4 | 27.1 ms | 15.2 us |
+
+Every row costs about the same: reads stay one sample per cache line, so the loop waits on memory. Redrawing 1780 rows
+on every frame would cost 27 ms at 4x4, more than a 30 fps frame. Rows over the header and committed rows never change,
+so the stitcher samples each of those once and keeps it (360 px x 4 B = 1.4 KB a row, 7.4 MB for a 40,000 px capture).
+Each call samples only the rows still over the deepest frame, a frame's height scaled down: 1800 px / 7.8 = 230 rows,
+about 3.5 ms at 4x4 on this machine. 4x4 stays: at 7.8x a 2x2 grid reads 4 of
+about 61 pixels, so a 1 px text stroke is either hit or missed, and it saves under 2 ms a frame. Not yet measured on a
+Mac.
