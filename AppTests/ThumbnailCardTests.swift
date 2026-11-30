@@ -119,6 +119,7 @@ private final class FailureBox: Sendable {
     var renders = 0
     var writesVideo = true
     var problems: [String] = []
+    var edits: [URL] = []
     private let renderGate = AsyncStream<Void>.makeStream()
     private let compressionGate = AsyncStream<Void>.makeStream()
     private var queue: RenderQueue!
@@ -158,6 +159,7 @@ private final class FailureBox: Sendable {
             settings: settings,
             upload: noUpload,
             onUploaded: { _, _, _ in },
+            edit: { [weak self] url, _ in self?.edits.append(url) },
             autoDismissDelay: autoDismissDelay,
             pointerLocation: { offScreen },
             pasteboard: pasteboard,
@@ -322,6 +324,42 @@ private final class FailureBox: Sendable {
     await job.finished()
     try await Task.sleep(for: .milliseconds(400))
     #expect(presenter.count == 0)
+}
+
+@MainActor @Test func editWaitsForTheRender() async throws {
+    let fixture = RenderingCardFixture()
+    defer { fixture.remove() }
+    let presenter = fixture.presenter()
+    let job = try fixture.record()
+    presenter.show(fixture.file, precomputedThumbnail: try fixture.firstFrame(), render: job)
+
+    presenter.perform(.edit, onCardAt: 0)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(fixture.edits.isEmpty)
+
+    fixture.finishRender()
+    await job.finished()
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(fixture.edits == [fixture.file])
+    #expect(presenter.count == 1)
+}
+
+@MainActor @Test func aVideoCardOffersEditAndAScreenshotCardDoesnt() throws {
+    let thumbnail = try image(width: 48, height: 32, opaque: CGRect(x: 0, y: 0, width: 48, height: 32))
+    let video = ThumbnailView(url: URL(fileURLWithPath: "/tmp/Recording.mp4"), thumbnail: thumbnail, isVideo: true, fullPixelSize: nil)
+    let screenshot = ThumbnailView(url: URL(fileURLWithPath: "/tmp/capture.png"), thumbnail: thumbnail, isVideo: false, fullPixelSize: nil)
+
+    #expect(actionLabels(in: video) == ["Copy", "Upload", "Save As…", "Edit"])
+    #expect(actionLabels(in: screenshot) == ["Copy", "Upload", "Save As…", "Annotate", "Pin to Screen"])
+    #expect(ThumbnailView.Action.edit.readsTheFile)
+}
+
+@MainActor private func actionLabels(in view: NSView) -> [String] {
+    view.subviews.flatMap { subview -> [String] in
+        if let button = subview as? GlassButton, let label = button.accessibilityLabel(), label != "Close" { return [label] }
+        return actionLabels(in: subview)
+    }
 }
 
 @MainActor @Test func retryRenderIsNotAnActionThatReadsTheFile() {

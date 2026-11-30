@@ -389,4 +389,16 @@ private struct RenderCrashed: LocalizedError {
         #expect(studio.history.records.map(\.key) == ["archive/New.mp4", "shots/Rec.mp4"])
         #expect(studio.history.record(forProject: project.id)?.bucket == archiveBucket)
     }
+
+    @Test func onlyAnUploadWhoseProjectLoadsCanBeEdited() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let project = try studio.recording()
+        let editing = studio.editing(upload: studio.uploadingTo(shotsBucket, key: "shots/Rec.mp4"))
+        let link = URL(string: "https://shots.example.com/shots/Rec.mp4")!
+
+        #expect(editing.canEdit(UploadRecord(key: "a", link: link, date: Date(), bucket: shotsBucket, projectID: project.id)))
+        #expect(!editing.canEdit(UploadRecord(key: "b", link: link, date: Date(), bucket: shotsBucket, projectID: nil)))
+        #expect(!editing.canEdit(UploadRecord(key: "c", link: link, date: Date(), bucket: shotsBucket, projectID: UUID())))
+    }
 }

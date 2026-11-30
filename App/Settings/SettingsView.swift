@@ -14,6 +14,8 @@ struct SettingsView: View {
     let settings: LunettaSettings
     let bucket: BucketAccess
     let history: UploadHistory
+    let canEditUpload: @MainActor (UploadRecord) -> Bool
+    let editUpload: @MainActor (UploadRecord) -> Void
     @State private var maxContentHeight: CGFloat?
 
     var body: some View {
@@ -36,7 +38,7 @@ struct SettingsView: View {
             UploadSettingsView(bucket: bucket)
                 .fitsSettingsWindowOnScreen(maxHeight: maxContentHeight)
                 .tabItem { Label("Upload", systemImage: "icloud.and.arrow.up") }
-            UploadHistoryView(history: history, bucket: bucket)
+            UploadHistoryView(history: history, bucket: bucket, canEdit: canEditUpload, onEdit: editUpload)
                 .fitsSettingsWindowOnScreen(maxHeight: maxContentHeight)
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
         }

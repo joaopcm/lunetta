@@ -62,6 +62,7 @@ final class ThumbnailPresenter {
     private let pointerLocation: @MainActor () -> CGPoint
     private let uploadFile: @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture
     private let onUploaded: @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?) -> Void
+    private let editRecording: @MainActor (URL, NSScreen) -> Void
     private let pasteboard: NSPasteboard
     private let reportProblem: (@MainActor (_ title: String, _ message: String) -> Void)?
     private var observers: [NSObjectProtocol] = []
@@ -74,6 +75,7 @@ final class ThumbnailPresenter {
         settings: LunettaSettings,
         upload: @escaping @MainActor (URL, _ replacing: UploadedCapture?) async throws -> UploadedCapture,
         onUploaded: @escaping @MainActor (UploadedCapture, _ replacedLink: URL?, _ projectID: UUID?) -> Void,
+        edit: @escaping @MainActor (URL, NSScreen) -> Void = { _, _ in },
         autoDismissDelay: Duration = .seconds(6),
         pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
         pasteboard: NSPasteboard = .general,
@@ -84,6 +86,7 @@ final class ThumbnailPresenter {
         self.reportProblem = reportProblem
         uploadFile = upload
         self.onUploaded = onUploaded
+        editRecording = edit
         self.autoDismissDelay = autoDismissDelay
         self.pointerLocation = pointerLocation
         BackgroundCursor.enable()
@@ -517,6 +520,8 @@ final class ThumbnailPresenter {
             expansion.expand(on: item.screen)
         case .open:
             open(item)
+        case .edit:
+            editRecording(item.url, item.screen)
         }
         layout()
     }
@@ -837,11 +842,11 @@ private final class ThumbnailItem {
 
 final class ThumbnailView: NSView, NSDraggingSource {
     enum Action: Int {
-        case copy, upload, saveAs, annotate, pin, close, expand, open, dropped, retryRender
+        case copy, upload, saveAs, annotate, pin, close, expand, open, dropped, retryRender, edit
 
         var readsTheFile: Bool {
             switch self {
-            case .copy, .upload, .saveAs, .annotate, .pin, .open: true
+            case .copy, .upload, .saveAs, .annotate, .pin, .open, .edit: true
             case .close, .expand, .dropped, .retryRender: false
             }
         }
@@ -1071,12 +1076,14 @@ final class ThumbnailView: NSView, NSDraggingSource {
         // One capsule, not loose glass buttons: loose ones vanish over busy captures.
         let upload = button("icloud.and.arrow.up", "Upload", .upload)
         uploadButton = upload
-        // The editor and a pinned panel work on still images, so a video card has no Annotate or Pin.
+        // The annotation editor and a pinned panel work on still images, so a video card has Edit instead of Annotate and Pin.
         let actionButtons = [
             button("doc.on.doc", "Copy", .copy),
             upload,
             button("square.and.arrow.down", "Save As…", .saveAs),
-        ] + (isVideo ? [] : [
+        ] + (isVideo ? [
+            button("timeline.selection", "Edit", .edit),
+        ] : [
             button("pencil.tip.crop.circle", "Annotate", .annotate),
             button("pin", "Pin to Screen", .pin),
         ])

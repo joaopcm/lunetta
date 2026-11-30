@@ -42,6 +42,20 @@ final class RecordingEditing {
         }
     }
 
+    func canEdit(_ upload: UploadRecord) -> Bool {
+        guard let id = upload.projectID else { return false }
+        return (try? store.load(id)) != nil
+    }
+
+    func edit(_ upload: UploadRecord, on screen: NSScreen) {
+        guard let id = upload.projectID else { return }
+        do {
+            edit(project: try store.load(id), on: screen)
+        } catch {
+            onProblem("Lunetta couldn't open \(upload.link.absoluteString) in the editor: \(error.localizedDescription)")
+        }
+    }
+
     func edit(project: RecordingProject, on screen: NSScreen) {
         if let open = editors[project.id] { return open.show(on: screen) }
         guard opening.insert(project.id).inserted else { return }
