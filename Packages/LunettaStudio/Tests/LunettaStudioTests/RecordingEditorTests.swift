@@ -424,14 +424,38 @@ private final class Calls {
         #expect(RecordingEditor.compositionSize(for: PixelSize(width: 3840, height: 2160), scale: 1, visible: macBookAir) == PixelSize(width: 1512, height: 850), "a non-Retina screen")
     }
 
-    @Test func theFilmstripFillsInAfterOpening() async throws {
+    private func show(_ editor: RecordingEditor) {
+        _ = NSApplication.shared
+        editor.show(on: screen)
+    }
+
+    @Test func theFilmstripWaitsForTheWindowToBeOnScreenThenFillsIn() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }
         let editor = try await open(fixture, Calls())
         defer { editor.close() }
+        #expect(!editor.filmstrip.isGenerating, "before show(on:) the window's scale isn't the screen's yet")
 
-        try await wait { !editor.timeline.thumbnails.isEmpty }
-        #expect(!editor.timeline.thumbnails.isEmpty)
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+
+        #expect(editor.timeline.thumbnails.allSatisfy { $0 != nil })
+    }
+
+    @Test func thumbnailsAreSizedForTheTrackTheyAreDrawnIn() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+
+        let track = editor.timeline.trackSize
+        let aspect = CGFloat(320) / 240
+        #expect(track.height == editor.timeline.bounds.height - 12, "the track sits inside the lane, clear of the playhead knob")
+        #expect(editor.timeline.thumbnails.count == Int((track.width / (track.height * aspect)).rounded(.up)))
+        let image = try #require(editor.timeline.thumbnails.first ?? nil)
+        #expect(abs(CGFloat(image.height) - track.height * editor.window.backingScaleFactor) <= 1, "\(image.width)x\(image.height)")
     }
 
     @Test func zoomingTheWindowRefillsTheFilmstripForItsNewWidth() async throws {
@@ -439,28 +463,28 @@ private final class Calls {
         defer { fixture.remove() }
         let editor = try await open(fixture, Calls())
         defer { editor.close() }
-        try await wait { !editor.timeline.thumbnails.isEmpty }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
         let before = editor.timeline.thumbnails.count
 
         editor.window.setContentSize(CGSize(width: editor.window.frame.width * 2, height: editor.window.frame.height))
-        try await wait { editor.timeline.thumbnails.count != before }
 
         #expect(editor.timeline.thumbnails.count > before)
+        #expect(editor.timeline.thumbnails.allSatisfy { $0 != nil }, "cached frames fill the new slots while theirs are made")
+        try await wait { !editor.filmstrip.isGenerating }
+        #expect(!editor.filmstrip.isGenerating)
     }
 
-    @Test func aStaleFilmstripNeverReplacesANewerOne() async throws {
+    @Test func aResizeAfterClosingStartsNothing() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }
         let editor = try await open(fixture, Calls())
-        defer { editor.close() }
-        var delivered: [Int] = []
 
-        editor.filmstrip.refresh(times: [0.5, 1.5, 2.5, 3.5], maximumSize: CGSize(width: 160, height: 90)) { delivered.append($0.count) }
-        editor.filmstrip.refresh(times: [2], maximumSize: CGSize(width: 160, height: 90)) { delivered.append($0.count) }
-        try await wait { !delivered.isEmpty }
-        try await Task.sleep(for: .milliseconds(300))
+        editor.close()
+        editor.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: editor.window))
+        editor.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: editor.window))
 
-        #expect(delivered == [1])
+        #expect(!editor.filmstrip.isGenerating)
     }
 
     @Test func arrowsStepOneFrameAndShiftArrowsOneSecond() async throws {

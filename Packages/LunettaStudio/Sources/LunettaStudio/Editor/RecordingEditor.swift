@@ -101,8 +101,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         playerView.controlsStyle = .none
 
         timelinePanel = TimelinePanel(lanes: [timeline])
-        filmstrip = Filmstrip(asset: composition.asset, videoComposition: composition.videoComposition)
+        filmstrip = Filmstrip(asset: composition.screenOnly)
         outputAspect = CGFloat(composition.outputSize.width) / CGFloat(composition.outputSize.height)
+        timeline.thumbnailAspect = outputAspect
         window = EditorWindow(contentSize: contentSize, frameDuration: selection.minimumLength)
         window.title = project.output.file.lastPathComponent
         window.titleVisibility = .hidden
@@ -136,7 +137,6 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         }
         seek(to: playhead)
         refresh()
-        refreshFilmstrip()
     }
 
     private func layOut() {
@@ -184,6 +184,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         window.setFrameOrigin(CGPoint(x: visible.midX - window.frame.width / 2, y: visible.midY - window.frame.height / 2))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        refreshFilmstrip()
     }
 
     public func save() {
@@ -217,15 +218,18 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         refreshFilmstrip()
     }
 
+    public func windowDidChangeBackingProperties(_ notification: Notification) {
+        refreshFilmstrip()
+    }
+
     private func refreshFilmstrip() {
+        guard !isClosed, window.isVisible else { return }
         window.contentView?.layoutSubtreeIfNeeded()
-        let laneHeight = TimelinePanel.laneHeight
+        let thumbnail = timeline.thumbnailSize
         let scale = window.backingScaleFactor
-        let times = FilmstripLayout.times(
-            duration: selection.duration, trackWidth: timeline.trackWidth, laneHeight: laneHeight, aspect: outputAspect
-        )
-        let maximumSize = CGSize(width: laneHeight * outputAspect * scale, height: laneHeight * scale)
-        filmstrip.refresh(times: times, maximumSize: maximumSize) { [weak self] in self?.timeline.thumbnails = $0 }
+        let slots = FilmstripLayout.slots(duration: selection.duration, trackWidth: timeline.trackSize.width, slotWidth: thumbnail.width)
+        let maximumSize = CGSize(width: thumbnail.width * scale, height: thumbnail.height * scale)
+        filmstrip.refresh(slots: slots, maximumSize: maximumSize) { [weak self] in self?.timeline.thumbnails = $0 }
     }
 
     private static func askToDiscard() -> DiscardChoice {

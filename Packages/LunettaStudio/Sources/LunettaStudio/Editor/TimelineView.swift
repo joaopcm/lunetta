@@ -25,7 +25,11 @@ public final class TimelineView: NSView {
     private var playhead: Double = 0
     private var drag: Drag?
 
-    var thumbnails: [CGImage] = [] {
+    var thumbnails: [CGImage?] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    var thumbnailAspect: CGFloat = 16.0 / 9 {
         didSet { needsDisplay = true }
     }
 
@@ -40,7 +44,11 @@ public final class TimelineView: NSView {
         bounds.insetBy(dx: Self.handleWidth, dy: Self.verticalInset)
     }
 
-    var trackWidth: CGFloat { track.width }
+    var trackSize: CGSize { track.size }
+
+    var thumbnailSize: CGSize {
+        CGSize(width: track.height * thumbnailAspect, height: track.height)
+    }
 
     func x(at time: Double) -> CGFloat {
         guard duration > 0 else { return track.minX }
@@ -81,19 +89,16 @@ public final class TimelineView: NSView {
     }
 
     private func drawFilmstrip(in track: CGRect, context: CGContext) {
-        guard !thumbnails.isEmpty else {
-            NSColor.quaternaryLabelColor.setFill()
-            track.fill()
-            return
-        }
-        let slotWidth = track.width / CGFloat(thumbnails.count)
+        NSColor.quaternaryLabelColor.setFill()
+        track.fill()
+        let slotWidth = thumbnailSize.width
         for (index, image) in thumbnails.enumerated() {
+            guard let image else { continue }
             let slot = CGRect(x: track.minX + CGFloat(index) * slotWidth, y: track.minY, width: slotWidth, height: track.height)
-            let fill = max(slot.width / CGFloat(image.width), slot.height / CGFloat(image.height))
-            let size = CGSize(width: CGFloat(image.width) * fill, height: CGFloat(image.height) * fill)
+            let width = track.height * CGFloat(image.width) / CGFloat(image.height)
             context.saveGState()
             context.clip(to: slot)
-            context.draw(image, in: CGRect(x: slot.midX - size.width / 2, y: slot.midY - size.height / 2, width: size.width, height: size.height))
+            context.draw(image, in: CGRect(x: slot.minX, y: slot.minY, width: width, height: track.height))
             context.restoreGState()
         }
     }

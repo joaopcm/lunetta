@@ -5,6 +5,7 @@ public struct ProjectComposition {
     static let nanoseconds: CMTimeScale = 1_000_000_000
 
     public let asset: AVComposition
+    public let screenOnly: AVComposition
     public let videoComposition: AVVideoComposition
     public let audioMix: AVAudioMix?
     public let outputSize: PixelSize
@@ -56,6 +57,8 @@ public struct ProjectComposition {
 
         let composition = AVMutableComposition()
         let screenTrack = try addTrack(.video, to: composition)
+        let screenOnly = AVMutableComposition()
+        let screenOnlyTrack = try addTrack(.video, to: screenOnly)
         var cameraTrack: AVMutableCompositionTrack?
         var audioTracks: [Int: AVMutableCompositionTrack] = [:]
         var segmentRanges: [(range: CMTimeRange, hasCamera: Bool)] = []
@@ -71,6 +74,7 @@ public struct ProjectComposition {
             guard !kept.isEmpty else { continue }
             let range = CMTimeRange(start: screen.videoRange.start + kept.start, duration: kept.duration)
             try screen.insert(range, of: screen.video, into: screenTrack, at: segmentStart)
+            try screen.insert(range, of: screen.video, into: screenOnlyTrack, at: segmentStart)
 
             for (index, audio) in screen.audio.enumerated() {
                 let heard = audio.range.intersection(range)
@@ -133,7 +137,7 @@ public struct ProjectComposition {
             )
         }
         return ProjectComposition(
-            asset: composition, videoComposition: videoComposition, audioMix: nil, outputSize: output, timeline: timeline
+            asset: composition, screenOnly: screenOnly, videoComposition: videoComposition, audioMix: nil, outputSize: output, timeline: timeline
         )
     }
 
