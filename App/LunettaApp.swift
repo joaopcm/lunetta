@@ -187,7 +187,7 @@ final class AppState {
 
     private func resumeRenders() {
         _ = projects.sweep(olderThan: Date.now.addingTimeInterval(-Self.renderedProjectsKeptFor))
-        for job in renders.resumePending() {
+        for job in editing.resumePendingRenders() {
             Task { [weak self] in
                 await job.finished()
                 guard !job.isRepeatFailure else { return }

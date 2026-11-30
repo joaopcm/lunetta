@@ -393,6 +393,29 @@ private struct RenderCrashed: LocalizedError {
         #expect(studio.history.record(forProject: project.id)?.bucket == archiveBucket)
     }
 
+    @Test func anEditThatQuitMidRenderGoesUpAgainBehindItsLinkAtLaunch() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        var shared = try studio.recording()
+        shared.trim = 0.2...0.8
+        shared.renderedAt = nil
+        try studio.store.save(shared)
+        var unshared = try studio.recording()
+        unshared.renderedAt = nil
+        try studio.store.save(unshared)
+        let earlier = UploadedCapture(key: "shots/Rec.mp4", link: URL(string: "https://shots.example.com/shots/Rec.mp4")!, bucket: shotsBucket)
+        studio.history.add(earlier, projectID: shared.id)
+        let editing = studio.editing(upload: studio.uploadingTo(shotsBucket, key: "shots/Rec.mp4"))
+
+        let announced = editing.resumePendingRenders()
+
+        #expect(announced.map(\.project.id) == [unshared.id])
+        #expect(await eventually { studio.toasts.count == 1 })
+        #expect(studio.replacing == [earlier])
+        #expect(studio.toasts == ["Link copied"])
+        #expect(studio.thumbnail.urls == [shared.output.file])
+    }
+
     @Test func anUploadWithASavedProjectCanBeEdited() async throws {
         let studio = try await Studio()
         defer { studio.remove() }
