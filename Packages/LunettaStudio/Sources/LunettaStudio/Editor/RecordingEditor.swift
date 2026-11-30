@@ -25,11 +25,13 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     let transport = TransportBar()
     let timeline = TimelineView()
     let timelinePanel: TimelinePanel
+    let filmstrip: Filmstrip
     var confirmDiscard: @MainActor () -> DiscardChoice = RecordingEditor.askToDiscard
 
     private var project: RecordingProject
     private var savedSelection: TrimSelection
     private let player: AVPlayer
+    private let outputAspect: CGFloat
     private let playerView = AVPlayerView()
     private var previewTrailing: NSLayoutConstraint!
     private let onSave: (RecordingProject) -> Bool
@@ -99,6 +101,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         playerView.controlsStyle = .none
 
         timelinePanel = TimelinePanel(lanes: [timeline])
+        filmstrip = Filmstrip(asset: composition.asset, videoComposition: composition.videoComposition)
+        outputAspect = CGFloat(composition.outputSize.width) / CGFloat(composition.outputSize.height)
         window = EditorWindow(contentSize: contentSize)
         window.title = project.output.file.lastPathComponent
         window.titleVisibility = .hidden
@@ -131,6 +135,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         }
         seek(to: playhead)
         refresh()
+        refreshFilmstrip()
     }
 
     private func layOut() {
@@ -187,6 +192,20 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         finish()
     }
 
+    public func windowDidEndLiveResize(_ notification: Notification) {
+        refreshFilmstrip()
+    }
+
+    private func refreshFilmstrip() {
+        let laneHeight = TimelinePanel.laneHeight
+        let scale = window.backingScaleFactor
+        let times = FilmstripLayout.times(
+            duration: selection.duration, trackWidth: timeline.trackWidth, laneHeight: laneHeight, aspect: outputAspect
+        )
+        let maximumSize = CGSize(width: laneHeight * outputAspect * scale, height: laneHeight * scale)
+        filmstrip.refresh(times: times, maximumSize: maximumSize) { [weak self] in self?.timeline.thumbnails = $0 }
+    }
+
     private static func askToDiscard() -> DiscardChoice {
         let alert = NSAlert()
         alert.messageText = "Discard your trim?"
@@ -210,6 +229,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private func finish() {
         guard !isClosed else { return }
         isClosed = true
+        filmstrip.cancel()
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil

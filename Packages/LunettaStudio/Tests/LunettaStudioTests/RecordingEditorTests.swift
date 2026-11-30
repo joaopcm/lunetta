@@ -402,6 +402,31 @@ private final class Calls {
         #expect(RecordingEditor.compositionSize(for: PixelSize(width: 3840, height: 2160), scale: 1, visible: macBookAir) == PixelSize(width: 1512, height: 850), "a non-Retina screen")
     }
 
+    @Test func theFilmstripFillsInAfterOpening() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        try await wait { !editor.timeline.thumbnails.isEmpty }
+        #expect(!editor.timeline.thumbnails.isEmpty)
+    }
+
+    @Test func aStaleFilmstripNeverReplacesANewerOne() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        var delivered: [Int] = []
+
+        editor.filmstrip.refresh(times: [0.5, 1.5, 2.5, 3.5], maximumSize: CGSize(width: 160, height: 90)) { delivered.append($0.count) }
+        editor.filmstrip.refresh(times: [2], maximumSize: CGSize(width: 160, height: 90)) { delivered.append($0.count) }
+        try await wait { !delivered.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(delivered == [1])
+    }
+
     @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {
         let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
 
