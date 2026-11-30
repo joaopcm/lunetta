@@ -14,6 +14,7 @@ public struct TimelineSegment: Equatable, Sendable {
 
 public struct ProjectTimeline: Sendable {
     private let screenStarts: [Double]
+    private let partOffsets: [Double]
     private let lastPart: Int
     private let lastPartDuration: Double
     public let segments: [TimelineSegment]
@@ -36,8 +37,10 @@ public struct ProjectTimeline: Sendable {
         } ?? 0...total
 
         var built: [TimelineSegment] = []
+        var offsets: [Double] = []
         var partOffset = 0.0
         for (part, length) in partDurations.enumerated() {
+            offsets.append(partOffset)
             let start = max(kept.lowerBound, partOffset)
             let end = min(kept.upperBound, partOffset + length)
             if end > start {
@@ -45,6 +48,7 @@ public struct ProjectTimeline: Sendable {
             }
             partOffset += length
         }
+        partOffsets = offsets
         segments = built
         duration = built.reduce(0) { $0 + $1.duration }
     }
@@ -59,5 +63,9 @@ public struct ProjectTimeline: Sendable {
             segmentStart += segment.duration
         }
         return (lastPart, lastPartDuration, screenStarts[lastPart] + lastPartDuration)
+    }
+
+    public func untrimmedTime(part: Int, partTime: Double) -> Double {
+        partOffsets[part] + partTime
     }
 }

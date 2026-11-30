@@ -78,3 +78,11 @@ private func project(screenStarts: [Double], trim: ClosedRange<Double>? = nil) -
     #expect(timeline.segments == [TimelineSegment(part: 1, partStart: 2, duration: 3)])
     #expect(timeline.duration == 3)
 }
+
+@Test func untrimmedTimeAddsTheEarlierPartsWhateverTheTrim() {
+    let timeline = ProjectTimeline(project: project(screenStarts: [100, 500], trim: 1.5...4), partDurations: [2, 3])
+    #expect(timeline.untrimmedTime(part: 0, partTime: 1.5) == 1.5)
+    #expect(timeline.untrimmedTime(part: 1, partTime: 0.5) == 2.5)
+    let located = timeline.locate(1)
+    #expect(timeline.untrimmedTime(part: located.part, partTime: located.partTime) == 2.5)
+}
