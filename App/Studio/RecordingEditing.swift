@@ -92,7 +92,7 @@ final class RecordingEditing {
                     project: project,
                     folder: store.folder(for: project.id),
                     on: screen,
-                    onSave: { [weak self] in self?.save($0) },
+                    onSave: { [weak self] in self?.save($0) != nil },
                     onClose: { [weak self] in self?.closed(project.id) }
                 )
                 editors[project.id] = editor

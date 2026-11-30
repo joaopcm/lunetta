@@ -27,7 +27,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private var savedSelection: TrimSelection
     private let player: AVPlayer
     private let playerView: AVPlayerView
-    private let onSave: (RecordingProject) -> Void
+    private let onSave: (RecordingProject) -> Bool
     private let onClose: () -> Void
     private(set) var playhead: Double
     private var timeObserver: Any?
@@ -42,7 +42,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         project: RecordingProject,
         folder: URL,
         on screen: NSScreen,
-        onSave: @escaping (RecordingProject) -> Void,
+        onSave: @escaping (RecordingProject) -> Bool,
         onClose: @escaping () -> Void
     ) async throws(RenderError) -> RecordingEditor {
         let output = try await ProjectComposition.outputSize(project: project, folder: folder)
@@ -68,7 +68,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         project: RecordingProject,
         composition: ProjectComposition,
         playerView: AVPlayerView,
-        onSave: @escaping (RecordingProject) -> Void,
+        onSave: @escaping (RecordingProject) -> Bool,
         onClose: @escaping () -> Void
     ) {
         self.project = project
@@ -132,9 +132,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         guard isDirty else { return close() }
         player.pause()
         project.trim = selection.projectTrim
-        savedSelection = selection
         refresh()
-        onSave(project)
+        guard onSave(project) else { return }
+        savedSelection = selection
     }
 
     public func close() {

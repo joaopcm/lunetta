@@ -8,6 +8,7 @@ private final class Calls {
     var saved: [RecordingProject] = []
     var closes = 0
     var discardQuestions = 0
+    var saveSucceeds = true
 }
 
 // Each test writes a synthetic project with AVAssetWriter, which stalls when many run at once (see ProjectExporterTests).
@@ -17,7 +18,10 @@ private final class Calls {
     private func open(_ fixture: Fixture, _ calls: Calls) async throws(RenderError) -> RecordingEditor {
         try await RecordingEditor.open(
             project: fixture.project, folder: fixture.folder, on: screen,
-            onSave: { calls.saved.append($0) },
+            onSave: {
+                calls.saved.append($0)
+                return calls.saveSucceeds
+            },
             onClose: { calls.closes += 1 }
         )
     }
@@ -78,6 +82,28 @@ private final class Calls {
         #expect(calls.saved.map(\.trim) == [1...4])
         #expect(calls.closes == 0, "the caller closes the window once the save is under way")
         #expect(!editor.isDirty)
+    }
+
+    @Test func aSaveThatFailsKeepsTheTrimUnsavedSoClosingStillAsks() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        calls.saveSucceeds = false
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+        editor.confirmDiscard = {
+            calls.discardQuestions += 1
+            return .keepEditing
+        }
+
+        editor.timeline.onMoveStart(1)
+        editor.save()
+        editor.window.sendEvent(try key("\u{1b}", keyCode: 53, in: editor.window))
+
+        #expect(calls.saved.map(\.trim) == [1...4])
+        #expect(editor.isDirty)
+        #expect(calls.discardQuestions == 1)
+        #expect(calls.closes == 0)
     }
 
     @Test func aSavedTrimReopensAtItsHandles() async throws {
