@@ -13,9 +13,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     // The share of the visible screen a pinned screenshot opens at (ThumbnailPresenter.pin), so both open alike.
     private static let shareOfVisibleScreen: CGFloat = 0.6
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
-    private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 1) + Glass.dockSpacing
+    private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 2) + Glass.dockSpacing
         + Glass.toolbarHeight + Glass.chromeMargin
-    // Measured on macOS 27: dock 197 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 156 pt under a 32 pt titlebar and 132 pt of chrome.
+    // Measured on macOS 27: dock 197 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 108 pt under a 32 pt titlebar and 180 pt of chrome.
     static let minimumContentSize = CGSize(width: 480, height: 320)
 
     public var selection: TrimSelection { document.state.selection }
@@ -25,12 +25,14 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     let window: EditorWindow
     let transport = TransportBar()
     let timeline = TimelineView()
+    let zoomLane = ZoomLaneView()
     let timelinePanel: TimelinePanel
     let filmstrip: Filmstrip
     let document: EditorDocument
     var confirmDiscard: @MainActor () -> DiscardChoice = RecordingEditor.askToDiscard
 
     private var project: RecordingProject
+    private(set) var selectedZooms: Set<UUID> = []
     private let player: AVPlayer
     private let outputAspect: CGFloat
     private let playerView = AVPlayerView()
@@ -104,7 +106,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         playerView.player = player
         playerView.controlsStyle = .none
 
-        timelinePanel = TimelinePanel(lanes: [timeline])
+        timelinePanel = TimelinePanel(lanes: [timeline, zoomLane])
         filmstrip = Filmstrip(asset: composition.screenOnly)
         outputAspect = CGFloat(composition.outputSize.width) / CGFloat(composition.outputSize.height)
         timeline.thumbnailAspect = outputAspect
@@ -133,6 +135,10 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         timeline.onScrub = { [weak self] in self?.scrub(to: $0) }
         timeline.onGestureBegan = { [weak self] in self?.document.beginGesture() }
         timeline.onGestureEnded = { [weak self] in self?.document.endGesture() }
+        zoomLane.onChange = { [weak self] zooms in self?.document.apply { $0.zooms = zooms } }
+        zoomLane.onSelect = { [weak self] in self?.select($0) }
+        zoomLane.onGestureBegan = { [weak self] in self?.document.beginGesture() }
+        zoomLane.onGestureEnded = { [weak self] in self?.document.endGesture() }
 
         item.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
         let frame = CMTime(value: 1, timescale: CMTimeScale(project.output.frameRate.rawValue))
@@ -317,7 +323,14 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         pauseAndSeek(to: selection.range.upperBound)
     }
 
+    private func select(_ ids: Set<UUID>) {
+        selectedZooms = ids
+        zoomLane.selection = ids
+    }
+
     private func documentChanged() {
+        let ids = Set(zooms.map(\.id))
+        if !selectedZooms.isSubset(of: ids) { select(selectedZooms.intersection(ids)) }
         player.currentItem?.forwardPlaybackEndTime = Self.time(selection.range.upperBound)
         let clamped = selection.clampPlayhead(playhead)
         if clamped != playhead { pauseAndSeek(to: clamped) } else { refresh() }
@@ -357,6 +370,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private func refresh() {
         let range = selection.range
         timeline.update(duration: selection.duration, range: range, playhead: playhead)
+        zoomLane.duration = selection.duration
+        zoomLane.zooms = zooms
         transport.update(isPlaying: isPlaying, elapsed: playhead - range.lowerBound, total: range.upperBound - range.lowerBound)
     }
 }

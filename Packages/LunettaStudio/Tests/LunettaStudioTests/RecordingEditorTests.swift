@@ -202,6 +202,52 @@ private final class Calls {
         #expect(!editor.isDirty)
     }
 
+    @Test func theZoomLaneSitsUnderTheFilmstripOnTheSameAxis() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = ZoomSegment(id: UUID(), start: 1, end: 2, level: 2, spot: CGPoint(x: 0.5, y: 0.5), follow: .locked)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+
+        let lane = editor.zoomLane
+        let filmstrip = editor.timeline
+        #expect(lane.zooms == [block])
+        #expect(lane.frame.maxY < filmstrip.frame.minY)
+        let laneX = lane.convert(CGPoint(x: lane.axis.x(at: 2.5), y: 0), to: nil).x
+        let filmstripX = filmstrip.convert(CGPoint(x: filmstrip.x(at: 2.5), y: 0), to: nil).x
+        #expect(abs(laneX - filmstripX) < 1e-9)
+    }
+
+    @Test func draggingAZoomInTheLaneIsOneUndoStepAndSelectsIt() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = ZoomSegment(id: UUID(), start: 1, end: 2, level: 2, spot: CGPoint(x: 0.5, y: 0.5), follow: .locked)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+        let lane = editor.zoomLane
+        func event(_ type: NSEvent.EventType, at t: Double) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: lane.convert(CGPoint(x: lane.axis.x(at: t), y: lane.bounds.midY), to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: editor.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+
+        lane.mouseDown(with: try event(.leftMouseDown, at: 1.5))
+        lane.mouseDragged(with: try event(.leftMouseDragged, at: 2))
+        lane.mouseDragged(with: try event(.leftMouseDragged, at: 2.5))
+        lane.mouseUp(with: try event(.leftMouseUp, at: 2.5))
+
+        #expect(abs(editor.zooms[0].start - 2) < 1e-9 && abs(editor.zooms[0].end - 3) < 1e-9)
+        #expect(lane.zooms == editor.zooms)
+        #expect(lane.selection == [block.id])
+        editor.undo()
+        #expect(editor.zooms == [block])
+    }
+
     @Test func savingWithNoChangesJustCloses() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }
