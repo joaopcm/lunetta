@@ -9,6 +9,8 @@ public enum Glass {
     private static let toolbarInset: CGFloat = 2
     public static let titlePadding: CGFloat = 10
     private static let groupSpacing: CGFloat = 6
+    public static let chromeMargin: CGFloat = 16
+    public static let dockSpacing: CGFloat = 8
 
     /// `.behindWindow` blurs the desktop under a transparent panel; chrome floating over a window's own
     /// content needs `.withinWindow`. macOS 26 glass picks this itself.
@@ -98,8 +100,12 @@ public enum Glass {
     }
 
     /// A rounded glass surface behind `content`, such as a floating panel's whole body.
-    public static func surface(holding content: NSView, cornerRadius: CGFloat) -> NSView {
-        let surface = background(cornerRadius: cornerRadius)
+    public static func surface(
+        holding content: NSView,
+        cornerRadius: CGFloat,
+        blending: NSVisualEffectView.BlendingMode = .behindWindow
+    ) -> NSView {
+        let surface = background(cornerRadius: cornerRadius, blending: blending)
         setContent(content, of: surface)
         return surface
     }

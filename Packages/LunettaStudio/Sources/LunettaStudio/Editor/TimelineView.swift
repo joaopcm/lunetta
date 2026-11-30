@@ -8,7 +8,11 @@ public final class TimelineView: NSView {
     }
 
     private static let handleWidth: CGFloat = 8
-    private static let verticalInset: CGFloat = 10
+    private static let knobDiameter: CGFloat = 6
+    private static let verticalInset = knobDiameter
+    private static let frameThickness: CGFloat = 2
+    private static let filmstripCorner: CGFloat = 6
+    private static let gripHeight: CGFloat = 12
     private static let playheadWidth: CGFloat = 2
     private static let endSnapZone = handleWidth / 2
 
@@ -21,6 +25,14 @@ public final class TimelineView: NSView {
     private var playhead: Double = 0
     private var drag: Drag?
 
+    var thumbnails: [CGImage?] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    var thumbnailAspect: CGFloat = 16.0 / 9 {
+        didSet { needsDisplay = true }
+    }
+
     public func update(duration: Double, range: ClosedRange<Double>, playhead: Double) {
         self.duration = duration
         self.range = range
@@ -29,7 +41,13 @@ public final class TimelineView: NSView {
     }
 
     private var track: CGRect {
-        bounds.insetBy(dx: Self.handleWidth * 2, dy: Self.verticalInset)
+        bounds.insetBy(dx: Self.handleWidth, dy: Self.verticalInset)
+    }
+
+    var trackSize: CGSize { track.size }
+
+    var thumbnailSize: CGSize {
+        CGSize(width: track.height * thumbnailAspect, height: track.height)
     }
 
     func x(at time: Double) -> CGFloat {
@@ -52,25 +70,62 @@ public final class TimelineView: NSView {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
         let track = track
         let start = x(at: range.lowerBound)
         let end = x(at: range.upperBound)
-        let corner = Self.handleWidth / 2
 
+        context.saveGState()
+        context.addPath(CGPath(roundedRect: track, cornerWidth: Self.filmstripCorner, cornerHeight: Self.filmstripCorner, transform: nil))
+        context.clip()
+        drawFilmstrip(in: track, context: context)
+        NSColor.black.withAlphaComponent(0.55).setFill()
+        CGRect(x: track.minX, y: track.minY, width: start - track.minX, height: track.height).fill()
+        CGRect(x: end, y: track.minY, width: track.maxX - end, height: track.height).fill()
+        context.restoreGState()
+
+        drawTrimFrame(from: start, to: end, in: track)
+        drawPlayhead(at: x(at: playhead), above: track, context: context)
+    }
+
+    private func drawFilmstrip(in track: CGRect, context: CGContext) {
         NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: track, xRadius: corner, yRadius: corner).fill()
-        NSColor.controlAccentColor.withAlphaComponent(0.35).setFill()
-        CGRect(x: start, y: track.minY, width: end - start, height: track.height).fill()
-
-        NSColor.controlAccentColor.setFill()
-        for edge in [start - Self.handleWidth, end] {
-            let handle = CGRect(x: edge, y: track.minY, width: Self.handleWidth, height: track.height)
-            NSBezierPath(roundedRect: handle, xRadius: corner, yRadius: corner).fill()
+        track.fill()
+        let slotWidth = thumbnailSize.width
+        for (index, image) in thumbnails.enumerated() {
+            guard let image else { continue }
+            let slot = CGRect(x: track.minX + CGFloat(index) * slotWidth, y: track.minY, width: slotWidth, height: track.height)
+            let width = track.height * CGFloat(image.width) / CGFloat(image.height)
+            context.saveGState()
+            context.clip(to: slot)
+            context.draw(image, in: CGRect(x: slot.minX, y: slot.minY, width: width, height: track.height))
+            context.restoreGState()
         }
+    }
 
-        NSColor.labelColor.setFill()
-        let playheadX = x(at: playhead) - Self.playheadWidth / 2
-        CGRect(x: playheadX, y: bounds.minY + Self.verticalInset / 2, width: Self.playheadWidth, height: bounds.height - Self.verticalInset).fill()
+    private func drawTrimFrame(from start: CGFloat, to end: CGFloat, in track: CGRect) {
+        let outer = CGRect(x: start - Self.handleWidth, y: track.minY, width: end - start + 2 * Self.handleWidth, height: track.height)
+        let inner = CGRect(x: start, y: track.minY + Self.frameThickness, width: end - start, height: track.height - 2 * Self.frameThickness)
+        let frame = NSBezierPath(roundedRect: outer, xRadius: Self.handleWidth / 2, yRadius: Self.handleWidth / 2)
+        frame.append(NSBezierPath(rect: inner))
+        frame.windingRule = .evenOdd
+        NSColor.systemYellow.setFill()
+        frame.fill()
+
+        NSColor.black.withAlphaComponent(0.5).setFill()
+        for handleMidX in [start - Self.handleWidth / 2, end + Self.handleWidth / 2] {
+            CGRect(x: handleMidX - 0.5, y: track.midY - Self.gripHeight / 2, width: 1, height: Self.gripHeight).fill()
+        }
+    }
+
+    private func drawPlayhead(at x: CGFloat, above track: CGRect, context: CGContext) {
+        context.saveGState()
+        context.setShadow(offset: .zero, blur: 1, color: NSColor.black.withAlphaComponent(0.3).cgColor)
+        NSColor.white.setFill()
+        CGRect(x: x - Self.playheadWidth / 2, y: bounds.minY, width: Self.playheadWidth, height: track.maxY - bounds.minY).fill()
+        let knob = CGRect(x: x - Self.knobDiameter / 2, y: track.maxY, width: Self.knobDiameter, height: Self.knobDiameter)
+        NSBezierPath(ovalIn: knob).fill()
+        context.restoreGState()
     }
 
     public override func mouseDown(with event: NSEvent) {

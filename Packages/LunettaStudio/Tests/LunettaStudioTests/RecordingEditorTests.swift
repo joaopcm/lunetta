@@ -335,6 +335,249 @@ private final class Calls {
         #expect(timeline.time(atX: timeline.x(at: 0) + 8) > 0)
     }
 
+    @Test func theDockHasPlayAndSaveAndNoCancel() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = Calls()
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+
+        let titles = editor.transport.allSubviews.compactMap { ($0 as? NSButton)?.title }.filter { !$0.isEmpty }
+        #expect(titles == ["Save"])
+        #expect(editor.transport.playButton.accessibilityLabel() == "Play")
+
+        editor.timeline.onMoveEnd(3)
+        editor.transport.saveButton.performClick(nil)
+        #expect(calls.saved.map(\.trim) == [0...3])
+    }
+
+    @Test func thePlayButtonLabelFollowsPlayback() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.transport.playButton.performClick(nil)
+        #expect(editor.isPlaying)
+        #expect(editor.transport.playButton.accessibilityLabel() == "Pause")
+    }
+
+    @Test func theWindowLooksLikeAnnotate() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let window = editor.window
+
+        #expect(window.styleMask.isSuperset(of: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]))
+        #expect(window.titlebarAppearsTransparent)
+        #expect(window.titleVisibility == .hidden)
+        #expect(window.title == fixture.project.output.file.lastPathComponent)
+        #expect(window.tabbingMode == .disallowed)
+        #expect(window.contentMinSize == RecordingEditor.minimumContentSize)
+    }
+
+    @Test func theMinimumWindowStillFitsTheChrome() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.setContentSize(RecordingEditor.minimumContentSize)
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+
+        let preview = editor.previewFrame
+        #expect(preview.width > 0 && preview.height > 0)
+        #expect(editor.timelinePanel.frame.minY >= editor.transport.frame.maxY)
+        #expect(preview.minY >= editor.timelinePanel.frame.maxY)
+        #expect(preview.maxY <= editor.window.contentLayoutRect.maxY)
+    }
+
+    @Test(arguments: [CGSize(width: 1600, height: 500), CGSize(width: 500, height: 1200)])
+    func thePreviewKeepsTheVideosShapeSoNoBarsAreDrawn(window size: CGSize) async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.setContentSize(size)
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+
+        let preview = editor.previewFrame
+        let output = CGFloat(320) / 240
+        // AppKit rounds each edge to a backing pixel: on CI's 1× screen a preview centred at y 462.5, 375 tall came out
+        // (0, 463, 500, 374), 1 pt short in height but 1.33 pt off when read as width (run 46463220385).
+        let offByWidth = abs(preview.width - preview.height * output)
+        let offByHeight = abs(preview.height - preview.width / output)
+        #expect(min(offByWidth, offByHeight) <= 1, "\(preview)")
+        #expect(preview.minX >= 0 && preview.maxX <= size.width)
+        #expect(preview.minY >= editor.timelinePanel.frame.maxY)
+        #expect(preview.maxY <= editor.window.contentLayoutRect.maxY)
+        let available = CGSize(width: size.width, height: editor.window.contentLayoutRect.maxY - editor.timelinePanel.frame.maxY - 16)
+        #expect(abs(preview.width - available.width) <= 1 || abs(preview.height - available.height) <= 1, "fills one side: \(preview) in \(available)")
+        #expect(editor.transport.frame.height == editor.transport.fittingSize.height, "the dock keeps its height: \(editor.transport.frame)")
+        #expect(editor.transport.frame.minY == 16, "the chrome stays at the bottom")
+    }
+
+    @Test func thePreviewIsRenderedForTheWholeScreenSoGrowingTheWindowStaysSharp() {
+        let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
+
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 3840, height: 2160), scale: 2, visible: macBookAir) == PixelSize(width: 3024, height: 1700))
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 1280, height: 720), scale: 2, visible: macBookAir) == PixelSize(width: 1280, height: 720), "never upscales")
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 1080, height: 1920), scale: 2, visible: macBookAir) == PixelSize(width: 1062, height: 1890), "a tall recording fits the height")
+        #expect(RecordingEditor.compositionSize(for: PixelSize(width: 3840, height: 2160), scale: 1, visible: macBookAir) == PixelSize(width: 1512, height: 850), "a non-Retina screen")
+    }
+
+    private func show(_ editor: RecordingEditor) {
+        _ = NSApplication.shared
+        editor.show(on: screen)
+    }
+
+    @Test func theFilmstripWaitsForTheWindowToBeOnScreenThenFillsIn() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        #expect(!editor.filmstrip.isGenerating, "before show(on:) the window's scale isn't the screen's yet")
+
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+
+        #expect(editor.timeline.thumbnails.allSatisfy { $0 != nil })
+    }
+
+    @Test func thumbnailsAreSizedForTheTrackTheyAreDrawnIn() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+
+        let track = editor.timeline.trackSize
+        let aspect = CGFloat(320) / 240
+        #expect(track.height == editor.timeline.bounds.height - 12, "the track sits inside the lane, clear of the playhead knob")
+        #expect(editor.timeline.thumbnails.count == Int((track.width / (track.height * aspect)).rounded(.up)))
+        let image = try #require(editor.timeline.thumbnails.first ?? nil)
+        #expect(abs(CGFloat(image.height) - track.height * editor.window.backingScaleFactor) <= 1, "\(image.width)x\(image.height)")
+    }
+
+    @Test func zoomingTheWindowRefillsTheFilmstripForItsNewWidth() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+        let before = editor.timeline.thumbnails.count
+
+        editor.window.setContentSize(CGSize(width: editor.window.frame.width * 2, height: editor.window.frame.height))
+
+        #expect(editor.timeline.thumbnails.count > before)
+        #expect(editor.timeline.thumbnails.allSatisfy { $0 != nil }, "cached frames fill the new slots while theirs are made")
+        try await wait { !editor.filmstrip.isGenerating }
+        #expect(!editor.filmstrip.isGenerating)
+    }
+
+    private func slotCount(_ editor: RecordingEditor) -> Int {
+        let track = editor.timeline.trackSize
+        return FilmstripLayout.slots(duration: editor.selection.duration, trackWidth: track.width, slotWidth: editor.timeline.thumbnailSize.width).count
+    }
+
+    @Test func aLiveResizeLaysTheFilmstripOutForEachWidthFromCachedFramesThenMakesTheMissingOnesAtTheEnd() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+        let before = editor.timeline.thumbnails.count
+
+        NotificationCenter.default.post(name: NSWindow.willStartLiveResizeNotification, object: editor.window)
+        editor.window.setContentSize(CGSize(width: editor.window.frame.width * 2, height: editor.window.frame.height))
+
+        #expect(editor.timeline.thumbnails.count > before)
+        #expect(editor.timeline.thumbnails.count == slotCount(editor), "a slot for every thumbnail width of the track as it is now")
+        #expect(editor.timeline.thumbnails.allSatisfy { $0 != nil }, "cached frames stand in")
+        #expect(!editor.filmstrip.isGenerating, "nothing is made while the mouse is down")
+
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: editor.window)
+        #expect(editor.filmstrip.isGenerating)
+        try await wait { !editor.filmstrip.isGenerating }
+        #expect(editor.timeline.thumbnails.count == slotCount(editor))
+    }
+
+    @Test func restoringAMinimizedWindowCatchesTheFilmstripUp() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        show(editor)
+        try await wait { !editor.filmstrip.isGenerating && editor.timeline.thumbnails.contains { $0 != nil } }
+
+        editor.window.orderOut(nil)
+        editor.window.setContentSize(CGSize(width: editor.window.frame.width * 2, height: editor.window.frame.height))
+        #expect(editor.timeline.thumbnails.count != slotCount(editor), "a hidden window isn't refreshed")
+        editor.window.orderFront(nil)
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: editor.window)
+
+        #expect(editor.timeline.thumbnails.count == slotCount(editor))
+        try await wait { !editor.filmstrip.isGenerating }
+    }
+
+    @Test func aResizeAfterClosingStartsNothing() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+
+        editor.close()
+        editor.windowDidResize(Notification(name: NSWindow.didResizeNotification, object: editor.window))
+        editor.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: editor.window))
+
+        #expect(!editor.filmstrip.isGenerating)
+    }
+
+    @Test func arrowsStepOneFrameAndShiftArrowsOneSecond() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let frame = 1 / Double(editor.selection.frameRate.rawValue)
+        editor.timeline.onScrub(1)
+
+        editor.window.sendEvent(try key("\u{F703}", keyCode: 124, in: editor.window))
+        #expect(abs(editor.playhead - (1 + frame)) < 1e-9)
+        editor.window.sendEvent(try key("\u{F702}", keyCode: 123, modifiers: .shift, in: editor.window))
+        #expect(abs(editor.playhead - frame) < 1e-9)
+    }
+
+    @Test func steppingStopsAtTheTrimHandles() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.timeline.onMoveStart(1)
+        editor.timeline.onMoveEnd(3)
+
+        editor.window.sendEvent(try key("\u{F703}", keyCode: 124, modifiers: .shift, in: editor.window))
+        #expect(editor.playhead == editor.selection.clampPlayhead(4))
+        editor.timeline.onScrub(1)
+        editor.window.sendEvent(try key("\u{F702}", keyCode: 123, in: editor.window))
+        #expect(editor.playhead == 1)
+    }
+
+    @Test func steppingWhilePlayingPausesFirst() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+        editor.window.sendEvent(try key("\u{F703}", keyCode: 124, in: editor.window))
+
+        #expect(!editor.isPlaying)
+    }
+
     @Test func thePreviewFitsTheOutputIntoTheScreenLikeAPinnedScreenshot() {
         let macBookAir = CGRect(x: 0, y: 0, width: 1512, height: 945)
 
@@ -342,5 +585,11 @@ private final class Calls {
 
         #expect(area == CGSize(width: 907, height: 510), "1920x1080 pt fitted to 0.6 of 1512 wide is 907.2x510.3")
         #expect(RecordingEditor.previewArea(for: PixelSize(width: 320, height: 240), scale: 2, visible: macBookAir) == CGSize(width: 160, height: 120))
+    }
+}
+
+extension NSView {
+    var allSubviews: [NSView] {
+        subviews + subviews.flatMap(\.allSubviews)
     }
 }
