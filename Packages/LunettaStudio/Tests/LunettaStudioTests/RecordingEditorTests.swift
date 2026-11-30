@@ -273,6 +273,36 @@ private final class Calls {
         #expect(abs(added.spot.x - 0.5) < 1e-9 && abs(added.spot.y - 0.5) < 1e-9)
     }
 
+    @Test func zIsTheLetterWhereverTheKeyboardPutsIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        editor.timeline.onScrub(0.5)
+
+        editor.window.sendEvent(try key("w", keyCode: 6, in: editor.window))
+        #expect(editor.zooms.isEmpty, "QWERTZ/AZERTY: the Z key position types another letter")
+        editor.window.sendEvent(try key("z", keyCode: 13, in: editor.window))
+        #expect(editor.zooms.count == 1, "AZERTY's Z sits where QWERTY has W")
+        editor.timeline.onScrub(3.6)
+        editor.window.sendEvent(try key("z", keyCode: 6, isARepeat: true, in: editor.window))
+        #expect(editor.zooms.count == 1, "a held Z adds once")
+    }
+
+    @Test func aTrimEditKeepsTheCompositorAndAZoomEditRedrawsIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture, Calls())
+        defer { editor.close() }
+        let opened = try #require(editor.videoComposition)
+
+        editor.timeline.onMoveEnd(3)
+        #expect(editor.videoComposition === opened)
+
+        try pressZ(editor)
+        #expect(editor.videoComposition !== opened)
+    }
+
     @Test func addZoomStopsAtTheNextZoomAndSkipsWhenThereIsNoRoom() async throws {
         var fixture = try await Fixture.make()
         defer { fixture.remove() }

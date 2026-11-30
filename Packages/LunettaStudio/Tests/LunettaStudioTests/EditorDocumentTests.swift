@@ -61,6 +61,23 @@ private let original = EditorState(selection: TrimSelection(duration: 10, frameR
         #expect(document.isDirty)
     }
 
+    @Test func undoAndRedoWaitForAGestureToEnd() {
+        let document = EditorDocument(original)
+        document.apply { $0.selection.moveEnd(to: 8) }
+        let beforeDrag = document.state
+
+        document.beginGesture()
+        document.apply { $0.selection.moveEnd(to: 6) }
+        document.undo()
+        document.endGesture()
+        #expect(document.state.selection.range == 0...6)
+
+        document.undo()
+        #expect(document.state == beforeDrag)
+        document.undo()
+        #expect(document.state == original)
+    }
+
     @Test func aNewChangeAfterUndoDropsRedo() {
         let document = EditorDocument(original)
         document.apply { $0.selection.moveEnd(to: 8) }

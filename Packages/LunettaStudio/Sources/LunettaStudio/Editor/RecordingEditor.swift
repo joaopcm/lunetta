@@ -15,7 +15,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
     private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 2) + Glass.dockSpacing
         + Glass.toolbarHeight + Glass.chromeMargin
-    // Measured on macOS 27: dock 197 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 108 pt under a 32 pt titlebar and 180 pt of chrome.
+    // Measured on macOS 27: dock 353 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 108-124 pt (two runs) beside 180 pt of chrome.
     static let minimumContentSize = CGSize(width: 480, height: 320)
     private static let drawerReveal: TimeInterval = 0.2
     private static let drawerEase = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
@@ -59,6 +59,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     var playerTime: Double { player.currentTime().seconds }
     var playbackEnd: Double? { player.currentItem?.forwardPlaybackEndTime.seconds }
     var previewFrame: CGRect { playerView.frame }
+    var videoComposition: AVVideoComposition? { player.currentItem?.videoComposition }
     var caption: String? { captionHost.isHidden ? nil : captionLabel.stringValue }
 
     public static func open(
@@ -467,8 +468,10 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     }
 
     private func documentChanged() {
-        renderer.setZooms(zooms)
-        redrawPausedFrame()
+        if renderer.zooms != zooms {
+            renderer.setZooms(zooms)
+            redrawPausedFrame()
+        }
         transport.update(canUndo: document.canUndo, canRedo: document.canRedo)
         let ids = Set(zooms.map(\.id))
         if !selectedZooms.isSubset(of: ids) { select(selectedZooms.intersection(ids), seeking: false) }
@@ -521,7 +524,6 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
 final class EditorWindow: NSWindow {
     private static let space: UInt16 = 49
     private static let escape: UInt16 = 53
-    private static let z: UInt16 = 6
     private static let leftArrow: UInt16 = 123
     private static let rightArrow: UInt16 = 124
     private static let directions: [UInt16: Double] = [leftArrow: -1, rightArrow: 1]
@@ -548,10 +550,13 @@ final class EditorWindow: NSWindow {
             return onStep(direction * (modifiers == .shift ? 1 : frameDuration))
         }
         guard modifiers.isEmpty else { return super.sendEvent(event) }
+        if event.charactersIgnoringModifiers?.lowercased() == "z" {
+            if !event.isARepeat { onAddZoom() }
+            return
+        }
         switch event.keyCode {
         case Self.space: if !event.isARepeat { onPlayPause() }
         case Self.escape: onCancel()
-        case Self.z: onAddZoom()
         default: super.sendEvent(event)
         }
     }

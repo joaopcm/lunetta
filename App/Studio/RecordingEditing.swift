@@ -121,7 +121,7 @@ final class RecordingEditing {
         do {
             try store.save(project)
         } catch {
-            onProblem("Lunetta couldn't save the trim of \(project.output.file.lastPathComponent): \(error.localizedDescription)")
+            onProblem("Lunetta couldn't save the edits to \(project.output.file.lastPathComponent): \(error.localizedDescription)")
             return nil
         }
         let job = queue.enqueue(project)

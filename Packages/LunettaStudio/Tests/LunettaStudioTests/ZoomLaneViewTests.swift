@@ -91,6 +91,16 @@ private final class Lane {
         #expect(lane.changes.last?.map(\.start) == [1, 2], "the lane hasn't been told about the first resize, so its neighbour still ends at 2")
     }
 
+    @Test func aNarrowBlockStillMovesFromItsMiddle() throws {
+        let block = zoom(100, 104)
+        let lane = Lane([block])
+        lane.view.duration = 400
+
+        try lane.drag(fromX: lane.x(102), by: 50)
+
+        #expect(lane.changes.last?.first?.start == 150 && lane.changes.last?.first?.end == 154)
+    }
+
     @Test func aBlockCantBeShorterThanHalfASecond() throws {
         let lane = Lane([zoom(1, 2)])
 

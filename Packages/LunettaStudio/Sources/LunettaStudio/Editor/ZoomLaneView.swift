@@ -133,9 +133,11 @@ final class ZoomLaneView: NSView {
     }
 
     private func drag(atX x: CGFloat, on zoom: ZoomSegment) -> Drag {
-        let toStart = abs(x - axis.x(at: zoom.start))
-        let toEnd = abs(x - axis.x(at: zoom.end))
-        guard min(toStart, toEnd) <= Self.edgeZone else { return .move }
-        return toStart < toEnd ? .resizeStart : .resizeEnd
+        let start = axis.x(at: zoom.start)
+        let end = axis.x(at: zoom.end)
+        let grip = min(Self.edgeZone, (end - start) / 3)
+        if x < start + grip { return .resizeStart }
+        if x > end - grip { return .resizeEnd }
+        return .move
     }
 }

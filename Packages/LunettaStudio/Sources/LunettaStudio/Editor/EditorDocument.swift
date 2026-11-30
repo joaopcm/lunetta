@@ -46,14 +46,14 @@ final class EditorDocument {
     }
 
     func undo() {
-        guard let previous = undoSteps.popLast() else { return }
+        guard gestureStart == nil, let previous = undoSteps.popLast() else { return }
         redoSteps.append(state)
         state = previous
         onChange()
     }
 
     func redo() {
-        guard let next = redoSteps.popLast() else { return }
+        guard gestureStart == nil, let next = redoSteps.popLast() else { return }
         undoSteps.append(state)
         state = next
         onChange()
