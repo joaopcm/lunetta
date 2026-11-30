@@ -454,6 +454,41 @@ private struct RenderCrashed: LocalizedError {
         #expect(studio.problems.first?.hasPrefix("Recording.mp4 has moved or changed since Lunetta saved it") == true)
     }
 
+    @Test func editingAFileThatLostItsLinkWhileItRendersSaysItsStillRendering() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.holdsRenders = true
+        var project = try studio.recording()
+        let editing = studio.editing(upload: noUpload, onProblem: { [studio] in studio.problems.append($0) })
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+        try #require(await eventually { studio.renderedTrims.count == 1 })
+        removexattr(project.output.file.path, ProjectLink.attribute, 0)
+
+        editing.edit(studio.sharing(project), on: try #require(NSScreen.screens.first))
+
+        #expect(studio.problems == [
+            "Recording.mp4 is still rendering, so Lunetta can't open it in the editor yet. Try again once it's done.",
+        ])
+        studio.releaseRender()
+        await job.finished()
+    }
+
+    @Test func editingAFileThatLostItsLinkNamesTheMissingLink() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        let project = try studio.recording()
+        removexattr(project.output.file.path, ProjectLink.attribute, 0)
+        let editing = studio.editing(upload: noUpload, onProblem: { [studio] in studio.problems.append($0) })
+
+        editing.edit(studio.sharing(project), on: try #require(NSScreen.screens.first))
+
+        #expect(studio.problems == [
+            "Recording.mp4 lost the link to its Lunetta project (the com.joaopcm.lunetta.project extended attribute), so Lunetta can't open it in the editor. Something removed that attribute from the file, or Lunetta couldn't write it there.",
+        ])
+        #expect(editing.openEditors.isEmpty)
+    }
+
     @Test func editingALinkedRecordingFromHistoryOpensItsEditor() async throws {
         let studio = try await Studio()
         defer { studio.remove() }

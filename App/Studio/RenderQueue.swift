@@ -83,6 +83,7 @@ final class RenderQueue {
     private let render: (URL, @escaping @Sendable (Double) -> Void) async throws -> Void
     private let compress: @Sendable (URL) async throws -> CompressionResult?
     private var waiting: [RenderJob] = []
+    private var running: RenderJob?
     private var draining = false
 
     init(
@@ -103,6 +104,10 @@ final class RenderQueue {
         return job
     }
 
+    func hasUnfinishedRender(of projectID: UUID) -> Bool {
+        running?.project.id == projectID || waiting.contains { $0.project.id == projectID }
+    }
+
     func resumePending() -> [RenderJob] {
         store.pendingRenders().map(enqueue)
     }
@@ -117,7 +122,10 @@ final class RenderQueue {
 
     private func drain() async {
         while !waiting.isEmpty {
-            await run(waiting.removeFirst())
+            let job = waiting.removeFirst()
+            running = job
+            await run(job)
+            running = nil
         }
         draining = false
     }

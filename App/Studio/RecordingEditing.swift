@@ -76,10 +76,19 @@ final class RecordingEditing {
         } catch {
             return onProblem("Lunetta couldn't open \(name) in the editor: \(error.localizedDescription)")
         }
-        guard ProjectLink.read(project.output.file) == id else {
-            return onProblem(EditorOpeningError.moved(file: project.output.file.lastPathComponent).localizedDescription)
+        let file = project.output.file
+        let link = ProjectLink.read(file)
+        if link == id { return edit(project: project, on: screen) }
+        let name = file.lastPathComponent
+        // Publishing a render replaces the file, which drops its link until the render queue writes it again.
+        let problem: EditorOpeningError = if link != nil || !FileManager.default.fileExists(atPath: file.path) {
+            .moved(file: name)
+        } else if queue.hasUnfinishedRender(of: id) {
+            .stillRendering(file: name)
+        } else {
+            .unlinked(file: name)
         }
-        edit(project: project, on: screen)
+        onProblem(problem.localizedDescription)
     }
 
     func edit(project: RecordingProject, on screen: NSScreen) {
