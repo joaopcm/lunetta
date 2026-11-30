@@ -96,7 +96,7 @@ final class ScrollingStage: ScrollStaging {
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         thumbnail.show(image, size: size, scale: scale, cropped: image.height >= thumbnailPixelSize.maxHeight)
         place(thumbnailPanel, size: ScrollingThumbnailView.cardSize(image: size))
-        if isFirst { thumbnail.appear(in: thumbnailPanel, growingFrom: side == .right ? .minXEdge : .maxXEdge) }
+        if isFirst { thumbnail.appear(in: thumbnailPanel, fromLeftCorner: side == .right) }
     }
 
     func dismiss() {
@@ -302,7 +302,7 @@ private final class ScrollingThumbnailView: NSView {
 
     /// Fades in and grows out of the corner nearest the area, the way the quick-access card comes in: a material
     /// arriving, not a box popping up. Reduce Motion keeps only the fade.
-    func appear(in panel: NSWindow, growingFrom edge: NSRectEdge) {
+    func appear(in panel: NSWindow, fromLeftCorner: Bool) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = OverlayStyle.enterDuration
             context.timingFunction = ThumbnailPresenter.easeOut
@@ -311,7 +311,7 @@ private final class ScrollingThumbnailView: NSView {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer else { return }
         let start: CGFloat = 0.94
         let anchor = CGPoint(x: layer.anchorPoint.x * layer.bounds.width, y: layer.anchorPoint.y * layer.bounds.height)
-        let corner = CGPoint(x: edge == .minXEdge ? 0 : layer.bounds.width, y: 0)
+        let corner = CGPoint(x: fromLeftCorner ? 0 : layer.bounds.width, y: 0)
         let grow = CABasicAnimation(keyPath: "transform")
         grow.fromValue = CATransform3DConcat(
             CATransform3DMakeScale(start, start, 1),
