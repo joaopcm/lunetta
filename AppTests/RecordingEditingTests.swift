@@ -217,6 +217,51 @@ private struct RenderCrashed: LocalizedError {
         #expect(stored.renderedAt != nil)
     }
 
+    @Test func aClosedCardsSupersededRenderNeverUploads() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.holdsRenders = true
+        var project = try studio.recording()
+        let earlier = UploadedCapture(key: "shots/Rec.mp4", link: URL(string: "https://shots.example.com/shots/Rec.mp4")!, bucket: shotsBucket)
+        studio.history.add(earlier, projectID: project.id)
+        let editing = studio.editing(upload: studio.uploadingTo(shotsBucket, key: "shots/Rec.mp4"))
+
+        project.trim = 0.1...0.9
+        let first = try #require(editing.save(project))
+        try #require(await eventually { studio.thumbnail.count == 1 })
+        studio.thumbnail.perform(.close, onCardAt: 0)
+        project.trim = 0.3...0.6
+        let second = try #require(editing.save(project))
+        try #require(await eventually { studio.thumbnail.count == 1 })
+        studio.releaseRender()
+        await first.finished()
+        studio.releaseRender()
+        await second.finished()
+
+        #expect(await eventually { studio.toasts.count == 1 })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(studio.publishedRendersAtEachUpload == [2])
+        #expect(studio.toasts == ["Link copied"])
+    }
+
+    @Test func anEditOfAnUnreadableFileStillShowsItsCardWhileItRenders() async throws {
+        let studio = try await Studio()
+        defer { studio.remove() }
+        studio.holdsRenders = true
+        var project = try studio.recording()
+        try Data("not a video".utf8).write(to: project.output.file)
+        let editing = studio.editing(upload: noUpload)
+
+        project.trim = 0.2...0.8
+        let job = try #require(editing.save(project))
+
+        #expect(await eventually { studio.thumbnail.statusTexts == ["Rendering 0%"] })
+        studio.releaseRender()
+        await job.finished()
+        #expect(await eventually { studio.thumbnail.statusTexts == [nil] })
+        #expect(studio.thumbnail.count == 1)
+    }
+
     @Test func anEditWithNoCardOpenShowsItsCardWhileItRenders() async throws {
         let studio = try await Studio()
         defer { studio.remove() }

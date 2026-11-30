@@ -127,9 +127,8 @@ final class ThumbnailPresenter {
         show(url, precomputedThumbnail: precomputedThumbnail, pending: .render(render), isCapture: true)
     }
 
-    /// An edit isn't a new capture, so upload after capture leaves it alone; a link already out gets the new bytes.
-    /// With no card for `url`, one appears now with the file's current first frame, so the render shows its progress
-    /// and offers Try Again; a save made while that frame loads retargets the same card.
+    /// A link already out gets the edit's new bytes. With no card for `url`, one appears now, so the render shows its
+    /// progress and offers Try Again; a save made while that card's first frame loads retargets the same card.
     func rerender(_ url: URL, job: RenderJob, sharedAs record: UploadRecord?) {
         if let item = items.first(where: { $0.url == url }) { return rerender(job, on: item, sharedAs: record) }
         let cardIsComing = rerendersAwaitingACard[url] != nil
@@ -138,16 +137,14 @@ final class ThumbnailPresenter {
     }
 
     private func showCard(rerendering url: URL) {
-        let screen = screenUnderPointer
+        guard let screen = screenUnderPointer else {
+            rerendersAwaitingACard[url] = nil
+            return
+        }
         Task {
-            var firstFrame: CGImage?
-            if let screen { firstFrame = try? await ThumbnailItem.videoThumbnail(of: url, on: screen) }
+            let firstFrame = (try? await ThumbnailItem.videoThumbnail(of: url, on: screen)) ?? ThumbnailItem.placeholder
             guard let (job, record) = rerendersAwaitingACard.removeValue(forKey: url) else { return }
-            let pending = PendingFile.rerender(job, sharedAs: record)
-            guard let screen, let firstFrame else {
-                return show(url, precomputedThumbnail: nil, pending: pending, isCapture: false)
-            }
-            show(url, thumbnail: firstFrame, fullPixelSize: nil, on: screen, pending: pending, isCapture: false)
+            show(url, thumbnail: firstFrame, fullPixelSize: nil, on: screen, pending: .rerender(job, sharedAs: record), isCapture: false)
         }
     }
 
@@ -184,7 +181,7 @@ final class ThumbnailPresenter {
         }
         Task {
             do {
-                if let job = pending?.render {
+                if case let .render(job) = pending {
                     await job.finished()
                     if case let .failed(reason) = job.phase {
                         return showError("Lunetta couldn't render the recording", message: reason)
@@ -278,8 +275,8 @@ final class ThumbnailPresenter {
             if let failure = job.linkFailure {
                 showError("Lunetta couldn't link the recording to its project", message: failure)
             }
-            uploadAgainIfShared(item)
-            return releaseWaitingActions(of: item, isCapture: !item.rendersAnEdit)
+            if !job.wasSuperseded { uploadAgainIfShared(item) }
+            return releaseWaitingActions(of: item, isCapture: !job.wasSuperseded && !item.rendersAnEdit)
         case let .failed(reason):
             item.status = .failed("Couldn't render")
             item.view.isFileReady = false
@@ -716,13 +713,6 @@ private enum PendingFile {
     case compression(PendingCompression)
     case render(RenderJob)
     case rerender(RenderJob, sharedAs: UploadRecord?)
-
-    var render: RenderJob? {
-        switch self {
-        case let .render(job), let .rerender(job, _): job
-        case .compression: nil
-        }
-    }
 }
 
 @MainActor
@@ -763,6 +753,17 @@ private final class ThumbnailItem {
     static func isVideo(_ url: URL) -> Bool {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
     }
+
+    static let placeholder: CGImage = {
+        let size = CGSize(width: 3, height: ThumbnailPresenter.height(forWidth: 3))
+        let context = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(.black)
+        context.fill(CGRect(origin: .zero, size: size))
+        return context.makeImage()!
+    }()
 
     static func videoThumbnail(of url: URL, on screen: NSScreen) async throws -> CGImage {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))

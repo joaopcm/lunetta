@@ -29,6 +29,8 @@ final class RenderJob {
     private(set) var phase: RenderPhase = .queued
     fileprivate(set) var compressionFailure: String?
     fileprivate(set) var linkFailure: String?
+    /// A newer save of the same project was waiting when this render finished; that save's job publishes the final file.
+    fileprivate(set) var wasSuperseded = false
     @ObservationIgnored private weak var queue: RenderQueue?
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -158,6 +160,7 @@ final class RenderQueue {
             }
         }
         link(job, to: file)
+        job.wasSuperseded = isSuperseded(job)
         job.move(to: .done(compressed))
     }
 
