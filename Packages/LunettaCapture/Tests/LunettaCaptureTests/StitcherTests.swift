@@ -368,11 +368,44 @@ private let white: [UInt8] = [255, 255, 255, 255]
 }
 
 @Test func gapRaisesLostOverlapAndRecovers() {
-    let (_, updates) = stitch(viewports(of: page(width: 64, height: 400), tops: [0, 150, 60], height: 100))
+    let (_, updates) = stitch(viewports(of: page(width: 64, height: 400), tops: [0, 20, 170, 80], height: 100))
     #expect(updates == [
-        StitchUpdate(state: .lostOverlap, height: 100, appendedRows: 0),
-        StitchUpdate(state: .tracking, height: 160, appendedRows: 60),
+        StitchUpdate(state: .tracking, height: 120, appendedRows: 20),
+        StitchUpdate(state: .lostOverlap, height: 120, appendedRows: 0),
+        StitchUpdate(state: .tracking, height: 180, appendedRows: 60),
     ])
+}
+
+@Test func viewRepaintedBeforeScrollingBecomesTheStart() throws {
+    let stale = page(width: 64, height: 400)
+    let settled = repainted(stale) { x, y in
+        x == 0 ? nil : [UInt8(truncatingIfNeeded: x &* 7 &+ y &* 13), UInt8(truncatingIfNeeded: y), UInt8(truncatingIfNeeded: x ^ y), 255]
+    }
+    let frames = [viewport(of: stale, top: 0, height: 100)] + viewports(of: settled, tops: [0, 0, 40], height: 100)
+    let (stitcher, updates) = stitch(frames)
+    #expect(updates == [
+        StitchUpdate(state: .tracking, height: 100, appendedRows: 0),
+        StitchUpdate(state: .tracking, height: 100, appendedRows: 0),
+        StitchUpdate(state: .tracking, height: 140, appendedRows: 40),
+    ])
+    #expect(try bytes(stitcher.image()) == rows(settled, 0..<140))
+}
+
+/// `focus-repaint` is two frames from `ScrollingFrames` in the app (docs/perf/2026-11-scrolling-capture.md, "Lost overlap
+/// in real use"): the terminal under the area as the stream started, then repainted once it got focus back.
+@Test func realRepaintBeforeScrollingBecomesTheStart() throws {
+    let frames = try fixtureFrames("focus-repaint")
+    let (stale, settled) = (frames[0], frames[1])
+    let scroll = 120, height = settled.height - scroll
+    let views = [
+        stale.cropped(columns: 0..<stale.width, rows: 0..<height),
+        settled.cropped(columns: 0..<settled.width, rows: 0..<height),
+        settled.cropped(columns: 0..<settled.width, rows: scroll..<settled.height),
+    ]
+    let (stitcher, updates) = stitch(views, tuning: .measured)
+    #expect(updates.map(\.state) == [.tracking, .tracking])
+    #expect(updates.last?.height == settled.height)
+    #expect(try bytes(stitcher.image()) == rows(settled, 0..<settled.height, columns: stitcher.contentColumns))
 }
 
 @Test func repeatingContentPicksNearestShift() throws {

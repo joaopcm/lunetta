@@ -510,3 +510,56 @@ capture stops. Probe: 120 x (`append` + `tail(maxRows: 192)`) at 2800x1800 in a 
 `realPageStitches` share of each frame's moving rows that match the image where it was placed (the test asks for ≥
 0.73): `github-pr` 0.877–1.000 before, 0.886–0.977 after; `notion` 0.871–1.000 before and after. Output heights are
 unchanged (5226 and 2888 px).
+
+## Lost overlap in real use
+
+In real use the stage said "Scroll back — lost the overlap" as soon as the capture started, and it never recovered.
+Mac16,8, macOS 27.2.1, Dell S3225QC @2x. Two causes, each found with a temporary dev build that dumped the frames the
+coordinator got from `ScrollingFrames` (raw BGRA) and brute-forced every shift for each consecutive pair.
+
+### the area sat between device pixels
+
+The selection is drawn with the pointer, so its edges fall between pixels: 67.828125, 695.80859375, 990.04296875 x
+654.73046875 pt in the Rex terminal, 1980.09 x 1309.46 px. The stream asked for that `sourceRect` and an output of
+1980x1309 px, so ScreenCaptureKit resampled it. Scrolled text then lands on a different sampling phase every time:
+
+| run | area | best shift | exact rows at that shift | mean / max channel diff | stitcher |
+| --- | --- | --- | --- | --- | --- |
+| Rex, scrolled by whole lines | 2000x1145 px, fractional | 37 px every pair (74 on a double) | 6–18 of ~850 (0.7–2.1%) | 0.25–0.60 / 21–28 | nothing stitched |
+| Dia, João's own page | 2469x1544 px, fractional | | | | 400 frames, 0 rows appended |
+
+The background matched byte for byte (82% of pixels). The misses sit on glyph edges, ±1–2 per channel. Fitting a
+fractional shift made it worse (mean diff 0.32 at 37 px, 0.38 at 36.95), so the page didn't move by a fraction; the
+capture resampled it. Every earlier receipt used whole-point areas (Task 0's recorder, Task 4's and Task 7's harnesses),
+so none of them could see this.
+
+Throwaway harness (not committed): real `scrollingFrames` + `Stitcher(tuning: .measured)`, release build, 4 s per run.
+The stage outline window was up and excluded, as in the app, and runs without it gave the same results. Pages: a text
+page in a borderless window of the harness, scrolled 8 px per 1/60 s (moved as a layer, or redrawn in place in sRGB like
+a terminal), plus real Safari and Dia windows on a local page, scrolled by script or by pixel scroll-wheel events.
+
+| page | area | exact share, scrolled pairs | frames tracked | stitched |
+| --- | --- | --- | --- | --- |
+| harness page | 800x600 pt, whole points | 1.000 | 116–117 of 117 | 3096–3112 px |
+| harness page | 800.04296875x600.73046875 pt at .828125, .80859375 | 0.122–0.129 | 0 (every frame refused) | 1201 px, one frame |
+| same, `sourceRect` on device pixels | same | 1.000 | 117 | 3105–3113 px |
+| same, redrawn in place in sRGB, on device pixels | same | 1.000 | 117 | 3097–3105 px |
+| Safari, scripted scroll | 1100x650 pt, whole points | 1.000 | 115–116 | 3680–3690 px |
+| Dia, pixel scroll-wheel events, on device pixels | 1100.04296875x650.73046875 pt, fractional | (sidebar changes every frame) | 115–116 | 3671 px |
+
+Fix: `DisplayGeometry.sourceRect` snaps each edge to the nearest device pixel, so the stream's output is exactly the
+source at its scale. Area screenshots, recordings and the overlay's size label use the same rect, so they stay in
+agreement, and they stop being resampled too.
+
+### the page repainted before the first scroll
+
+In the first Rex run, frames 0 and 1 (0.18–0.30 s into the stream) don't match frame 2 at any shift: 0 of 994 rows,
+mean diff 4.0–5.0 at shift 0. From frame 2 on, every frame is byte-identical to the next. The background went from RGB
+(14, 17, 23) to (23, 24, 28), but colored text got darker: (92, 156, 167) became (80, 131, 140). That isn't Lunetta's
+dim (45% black darkens everything). The terminal repainted itself as it got focus back from the selection overlay. The
+`Stitcher` only replaces its reference when a frame matches, so it compared every later frame, scrolled or not, with
+frame 0 and refused them all. The Task 4 harness restarted the stitcher after every refused frame, so it hid this.
+
+Fix: until the first scroll is stitched, a frame that doesn't match the first one becomes the first one. Nothing is
+committed yet, so nothing is lost. After that, a frame that doesn't match still raises `lostOverlap`. `focus-repaint`
+(rows 440..<1020 of frames 0 and 2 of that run, raw from the stream) is the fixture.

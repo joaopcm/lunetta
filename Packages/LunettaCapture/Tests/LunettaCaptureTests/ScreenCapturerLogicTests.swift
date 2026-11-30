@@ -24,10 +24,25 @@ private let external = DisplayInfo(id: 2, frame: CGRect(x: -1920, y: -200, width
     #expect(onRetina.width == 600 && onRetina.height == 800)
 
     let clipped = try #require(ScreenCapturer.streamConfiguration(for: CGRect(x: -100, y: 0, width: 300, height: 300.25), on: external))
-    #expect(clipped.sourceRect == CGRect(x: 1820, y: 579.75, width: 100, height: 300.25))
+    #expect(clipped.sourceRect == CGRect(x: 1820, y: 580, width: 100, height: 300))
     #expect(clipped.width == 100 && clipped.height == 300)
 
     #expect(ScreenCapturer.streamConfiguration(for: CGRect(x: 5000, y: 5000, width: 10, height: 10), on: retina) == nil)
+}
+
+@Test(arguments: [
+    CGRect(x: 67.828125, y: 695.80859375, width: 990.04296875, height: 654.73046875),
+    CGRect(x: 10.3, y: 20.7, width: 50.4, height: 30.6),
+    CGRect(x: -1820.25, y: 680.5, width: 333.5, height: 101.75),
+])
+func streamOutputIsTheSourceAtExactlyItsScale(selection: CGRect) throws {
+    for display in [retina, external, DisplayInfo(id: 4, frame: CGRect(x: 0, y: 0, width: 3008, height: 1692), scale: 2)] {
+        guard let area = ScreenCapturer.streamConfiguration(for: selection, on: display) else { continue }
+        #expect(CGFloat(area.width) == area.sourceRect.width * display.scale)
+        #expect(CGFloat(area.height) == area.sourceRect.height * display.scale)
+        #expect((area.sourceRect.minX * display.scale).rounded() == area.sourceRect.minX * display.scale)
+        #expect((area.sourceRect.minY * display.scale).rounded() == area.sourceRect.minY * display.scale)
+    }
 }
 
 @Test func scrollingStreamDeclinedByTheUserReportsMissingPermission() {
