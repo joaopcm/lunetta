@@ -403,7 +403,7 @@ private final class FailureBox: Sendable {
     try await Task.sleep(for: .milliseconds(100))
     fixture.finishCompression()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(400))
+    try await wait(until: { presenter.statusTexts == [nil] })
 
     #expect(job.phase == .done(nil))
     #expect(fixture.problems == ["Lunetta couldn't compress the capture: The disk is full."])
@@ -422,11 +422,20 @@ private final class FailureBox: Sendable {
 
     fixture.finishRender()
     await job.finished()
-    try await Task.sleep(for: .milliseconds(400))
+    try await wait(until: { presenter.statusTexts == [nil] })
 
     #expect(job.phase == .done(nil))
     #expect(fixture.problems == ["Lunetta couldn't link the recording to its project: \(POSIXError(.ENOENT).localizedDescription)"])
     #expect(presenter.statusTexts == [nil])
+}
+
+// The pill hides when its 0.15 s fade-out completes on the main run loop; 10 s is far past it, so only a stuck card
+// reaches the deadline.
+@MainActor private func wait(until done: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !done(), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
 }
 
 @MainActor @Test func tallCardShowsHeightBadge() throws {
