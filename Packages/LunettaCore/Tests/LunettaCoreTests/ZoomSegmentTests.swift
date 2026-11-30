@@ -18,4 +18,21 @@ struct ZoomSegmentTests {
         let inside = ZoomSegment(id: UUID(), start: 2, end: 4, level: 2, spot: .zero, follow: .locked)
         #expect(ZoomSegment.normalized([long, inside]).map(\.id) == [long.id])
     }
+
+    @Test func normalizingCutsZoomsToTheRecording() {
+        let endless = ZoomSegment(id: UUID(), start: -2, end: 1e300, level: 2, spot: .zero, follow: .locked)
+        let result = ZoomSegment.normalized([endless], duration: 30)
+        #expect(result.count == 1 && result[0].start == 0 && result[0].end == 30)
+    }
+
+    @Test func aZoomWhollyPastTheRecordingIsDropped() {
+        let late = ZoomSegment(id: UUID(), start: 40, end: 50, level: 2, spot: .zero, follow: .locked)
+        #expect(ZoomSegment.normalized([late], duration: 30).isEmpty)
+    }
+
+    @Test func aNegativeStartIsClampedToZeroEvenWithoutADuration() {
+        let early = ZoomSegment(id: UUID(), start: -3, end: 2, level: 2, spot: .zero, follow: .locked)
+        #expect(ZoomSegment.normalized([early]).map(\.start) == [0])
+    }
 }
+

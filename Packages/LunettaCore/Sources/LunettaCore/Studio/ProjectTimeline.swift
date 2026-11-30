@@ -66,6 +66,7 @@ public struct ProjectTimeline: Sendable {
     }
 
     public func untrimmedTime(part: Int, partTime: Double) -> Double {
-        partOffsets[part] + partTime
+        precondition(partOffsets.indices.contains(part), "untrimmedTime needs a part in 0..<\(partOffsets.count), got \(part).")
+        return partOffsets[part] + partTime
     }
 }

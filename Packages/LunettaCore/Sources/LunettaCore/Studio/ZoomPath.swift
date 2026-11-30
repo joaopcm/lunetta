@@ -16,16 +16,26 @@ public struct ZoomScene: Sendable {
 }
 
 public struct ZoomTuning: Sendable, Equatable {
-    public var transition: Double
-    public var edgeMargin: Double
-    public var panTimeConstant: Double
+    public let transition: Double
+    public let edgeMargin: Double
+    public let panTimeConstant: Double
 
     public static let standard = ZoomTuning()
 
     public init(transition: Double = 0.6, edgeMargin: Double = 0.15, panTimeConstant: Double = 0.3) {
+        if let problem = Self.problem(transition: transition, edgeMargin: edgeMargin, panTimeConstant: panTimeConstant) {
+            preconditionFailure(problem)
+        }
         self.transition = transition
         self.edgeMargin = edgeMargin
         self.panTimeConstant = panTimeConstant
+    }
+
+    static func problem(transition: Double, edgeMargin: Double, panTimeConstant: Double) -> String? {
+        if !(transition > 0) { return "ZoomTuning.transition must be > 0, got \(transition)." }
+        if !(0..<0.5).contains(edgeMargin) { return "ZoomTuning.edgeMargin must be in 0..<0.5 to leave the camera room to pan, got \(edgeMargin)." }
+        if !(panTimeConstant > 0) { return "ZoomTuning.panTimeConstant must be > 0, got \(panTimeConstant)." }
+        return nil
     }
 }
 
@@ -53,9 +63,10 @@ public struct ZoomPath: Sendable {
 
     private let tracks: [Track]
 
-    public init(zooms: [ZoomSegment], frameRate: Double, tuning: ZoomTuning = .standard, scene: (Double) -> ZoomScene) {
-        precondition(frameRate > 0, "ZoomPath needs a positive frameRate to sample pans, got \(frameRate).")
-        var tracks = ZoomSegment.normalized(zooms).map { Self.track(for: $0, step: 1 / frameRate, tuning: tuning, scene: scene) }
+    public init(zooms: [ZoomSegment], duration: Double, frameRate: RecordingFrameRate, tuning: ZoomTuning = .standard, scene: (Double) -> ZoomScene) {
+        precondition(duration.isFinite && duration >= 0, "ZoomPath needs the recording's untrimmed duration, finite and >= 0, to bound zooms; got \(duration).")
+        let step = 1 / Double(frameRate.rawValue)
+        var tracks = ZoomSegment.normalized(zooms, duration: duration).map { Self.track(for: $0, step: step, tuning: tuning, scene: scene) }
         for index in tracks.indices.dropLast() {
             tracks[index].glidesToNext = tracks[index + 1].start - tracks[index].end < 2 * tuning.transition
         }

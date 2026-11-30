@@ -95,6 +95,33 @@ struct RecordingProjectTests {
         #expect(try RecordingProject.decode(project.encoded(), file: "p").zooms == project.zooms)
     }
 
+    @Test func decodedZoomsAreNormalized() throws {
+        var json = try #require(JSONSerialization.jsonObject(with: project().encoded()) as? [String: Any])
+        let kept = UUID()
+        json["zooms"] = [
+            ["id": UUID().uuidString, "start": 5, "end": 2, "level": 40, "spot": [3, -2], "follow": "locked"],
+            ["id": kept.uuidString, "start": 1, "end": 4, "level": 40, "spot": [3, -2], "follow": "locked"],
+        ]
+        let decoded = try RecordingProject.decode(JSONSerialization.data(withJSONObject: json), file: "p")
+        #expect(decoded.zooms == [ZoomSegment(id: kept, start: 1, end: 4, level: 3, spot: CGPoint(x: 1, y: 0), follow: .locked)])
+    }
+
+    @Test func assignedZoomsAreNormalized() {
+        var project = project()
+        project.zooms = [ZoomSegment(id: UUID(), start: 3, end: 1, level: 2, spot: .zero, follow: .locked)]
+        #expect(project.zooms.isEmpty)
+    }
+
+    @Test func normalizingZoomsCutsThemToTheRecording() {
+        var project = project()
+        let id = UUID()
+        project.zooms = [
+            ZoomSegment(id: id, start: 2, end: 1e300, level: 2, spot: .zero, follow: .locked),
+            ZoomSegment(id: UUID(), start: 1e9, end: 2e9, level: 2, spot: .zero, follow: .locked),
+        ]
+        #expect(project.normalizingZooms(duration: 20).zooms == [ZoomSegment(id: id, start: 2, end: 20, level: 2, spot: .zero, follow: .locked)])
+    }
+
     @Test func aVersion4ProjectNamesTheNewerLunetta() throws {
         #expect(throws: ProjectError.unsupportedVersion(found: 4, supported: 3, file: "p")) {
             try RecordingProject.decode(fixtureJSON(schemaVersion: 4), file: "p")

@@ -27,10 +27,11 @@ public struct ZoomSegment: Codable, Equatable, Sendable, Identifiable {
         self.follow = follow
     }
 
-    public static func normalized(_ zooms: [ZoomSegment]) -> [ZoomSegment] {
+    public static func normalized(_ zooms: [ZoomSegment], duration: Double = .infinity) -> [ZoomSegment] {
         var result: [ZoomSegment] = []
         for var zoom in zooms.sorted(by: { $0.start < $1.start }) {
-            if let previous = result.last { zoom.start = max(zoom.start, previous.end) }
+            zoom.start = max(zoom.start, result.last?.end ?? 0)
+            zoom.end = min(zoom.end, duration)
             guard zoom.end > zoom.start else { continue }
             zoom.level = min(max(zoom.level, ZoomLevels.range.lowerBound), ZoomLevels.range.upperBound)
             zoom.spot = CGPoint(x: min(max(zoom.spot.x, 0), 1), y: min(max(zoom.spot.y, 0), 1))

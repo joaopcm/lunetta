@@ -82,7 +82,9 @@ public struct RecordingProject: Codable, Equatable, Sendable {
     public var editedAt: Date?
     public var trim: ClosedRange<Double>?
     public var origin: ProjectOrigin
-    public var zooms: [ZoomSegment]
+    public var zooms: [ZoomSegment] {
+        didSet { zooms = ZoomSegment.normalized(zooms) }
+    }
 
     public init(
         schemaVersion: Int = RecordingProject.currentSchemaVersion,
@@ -115,7 +117,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         self.editedAt = editedAt
         self.trim = trim
         self.origin = origin
-        self.zooms = zooms
+        self.zooms = ZoomSegment.normalized(zooms)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -134,7 +136,13 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         editedAt = try container.decodeIfPresent(Date.self, forKey: .editedAt)
         trim = try container.decodeIfPresent(ClosedRange<Double>.self, forKey: .trim)
         origin = try container.decodeIfPresent(ProjectOrigin.self, forKey: .origin) ?? .recorded
-        zooms = try container.decodeIfPresent([ZoomSegment].self, forKey: .zooms) ?? []
+        zooms = ZoomSegment.normalized(try container.decodeIfPresent([ZoomSegment].self, forKey: .zooms) ?? [])
+    }
+
+    public func normalizingZooms(duration: Double) -> RecordingProject {
+        var project = self
+        project.zooms = ZoomSegment.normalized(zooms, duration: duration)
+        return project
     }
 
     public static func decode(_ data: Data, file: String) throws(ProjectError) -> RecordingProject {
