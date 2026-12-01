@@ -14,6 +14,10 @@ public struct CursorPath: Sendable {
     private let clicks: [Anchor]
     private let anchors: [Anchor]
 
+    // The recorder logs one pointer sample per display-link tick, 8.4 ms (about 120 Hz) apart at the median on João's
+    // Mac (2026-12-01 tuning); closer pairs are tick jitter, so a jump's interval is floored at one tick.
+    private static let shortestLogInterval = 1.0 / 120
+
     public init(log: CaptureEventLog, span: ClosedRange<Double>, smoothing: Double, frameRate: RecordingFrameRate, tuning: CursorTuning = .standard) {
         precondition(span.lowerBound.isFinite && span.upperBound.isFinite, "CursorPath needs a finite host-time span for the part; got \(span).")
         precondition((0...1).contains(smoothing), "CursorPath smoothing must be in 0...1, got \(smoothing).")
@@ -31,8 +35,10 @@ public struct CursorPath: Sendable {
         catchUp = tuning.catchUpTimeConstants * timeConstant
         clicks = log.clicks(in: span).map { Anchor(t: $0.t, point: $0.point) }
         let releases = log.releases(in: span).compactMap { t in log.pointer(at: t).map { Anchor(t: t, point: $0) } }
-        anchors = (clicks + releases).sorted { $0.t < $1.t }
-        table = Self.table(log: log, span: span, step: step, omega: 1 / timeConstant, teleport: tuning.teleportDistance, anchors: anchors)
+        let teleports = log.pointerJumps(fasterThan: tuning.teleportSpeed, shortestInterval: Self.shortestLogInterval, in: span)
+            .map { Anchor(t: $0.t, point: $0.point) }
+        anchors = (clicks + releases + teleports).sorted { $0.t < $1.t }
+        table = Self.table(log: log, span: span, step: step, omega: 1 / timeConstant, anchors: anchors)
     }
 
     public func pointer(at t: Double) -> CGPoint? {
@@ -73,13 +79,13 @@ public struct CursorPath: Sendable {
         anchors.partitioningIndex { $0.t > t }
     }
 
-    private static func table(log: CaptureEventLog, span: ClosedRange<Double>, step: Double, omega: Double, teleport: Double, anchors: [Anchor]) -> [CGPoint?] {
+    private static func table(log: CaptureEventLog, span: ClosedRange<Double>, step: Double, omega: Double, anchors: [Anchor]) -> [CGPoint?] {
         let count = Int(((span.upperBound - span.lowerBound) / step).rounded(.up)) + 1
         var table: [CGPoint?] = []
         table.reserveCapacity(count)
         var position = CGPoint.zero
         var velocity = CGPoint.zero
-        var previousRaw: CGPoint?
+        var seeded = false
         var anchorIndex = 0
         for k in 0..<count {
             let t = span.lowerBound + Double(k) * step
@@ -90,11 +96,10 @@ public struct CursorPath: Sendable {
             }
             guard let raw = log.pointer(at: t) else {
                 table.append(nil)
-                previousRaw = nil
+                seeded = false
                 continue
             }
-            let jumped = previousRaw.map { hypot(raw.x - $0.x, raw.y - $0.y) > teleport } ?? true
-            if jumped || anchored || log.buttonHeld(at: t) {
+            if !seeded || anchored || log.buttonHeld(at: t) {
                 position = raw
                 velocity = .zero
             } else {
@@ -102,7 +107,7 @@ public struct CursorPath: Sendable {
                 CriticalSpring.step(&position.y, &velocity.y, toward: raw.y, omega: omega, dt: step)
             }
             table.append(position)
-            previousRaw = raw
+            seeded = true
         }
         return table
     }

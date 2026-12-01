@@ -109,6 +109,16 @@ struct CursorPathTests {
         #expect(smoothed.pointer(at: 1.5) == CGPoint(x: 2000, y: 0))
     }
 
+    @Test func aFastFlickAtThirtyFramesStillGlides() {
+        var events = samples(from: 0, to: 1) { _ in CGPoint(x: 0, y: 0) }
+        events += stride(from: 1.0 + 1.0 / 120, through: 1.0 + 4.0 / 120, by: 1.0 / 120).map { t in .pointer(t: t, x: 500 * (t - 1) * 30, y: 0) }
+        events += samples(from: 1.04, to: 2) { _ in CGPoint(x: 500, y: 0) }
+        let log = CaptureEventLog(events)
+        let smoothed = CursorPath(log: log, span: 0...2, smoothing: 1, frameRate: .thirty)
+        let next = 1 + 2.0 / 30
+        #expect(smoothed.pointer(at: next)!.x < log.pointer(at: next)!.x - 100)
+    }
+
     @Test func startsOnTheRawPointer() {
         let events = samples(from: 4, to: 6) { t in CGPoint(x: 500 * t, y: 0) }
         let log = CaptureEventLog(events)

@@ -31,23 +31,23 @@ struct CursorStyleTests {
         #expect(CursorTuning.problem(
             maxTimeConstant: standard.maxTimeConstant,
             catchUpTimeConstants: standard.catchUpTimeConstants,
-            teleportDistance: standard.teleportDistance,
+            teleportSpeed: standard.teleportSpeed,
             idleDelay: standard.idleDelay,
             shrinkScale: standard.shrinkScale
         ) == nil)
     }
 
     @Test func tuningRejectsBadValues() throws {
-        let timeConstant = try #require(CursorTuning.problem(maxTimeConstant: 0, catchUpTimeConstants: 3, teleportDistance: 400, idleDelay: 1.5, shrinkScale: 0.8))
+        let timeConstant = try #require(CursorTuning.problem(maxTimeConstant: 0, catchUpTimeConstants: 3, teleportSpeed: 400, idleDelay: 1.5, shrinkScale: 0.8))
         #expect(timeConstant.contains("maxTimeConstant") && timeConstant.contains("0"))
 
-        let shrink = try #require(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportDistance: 400, idleDelay: 1.5, shrinkScale: 1.2))
+        let shrink = try #require(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportSpeed: 400, idleDelay: 1.5, shrinkScale: 1.2))
         #expect(shrink.contains("shrinkScale") && shrink.contains("1.2"))
-        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportDistance: 400, idleDelay: 1.5, shrinkScale: 0) != nil)
-        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportDistance: 400, idleDelay: 1.5, shrinkScale: 1) == nil)
+        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportSpeed: 400, idleDelay: 1.5, shrinkScale: 0) != nil)
+        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportSpeed: 400, idleDelay: 1.5, shrinkScale: 1) == nil)
 
-        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 0, teleportDistance: 400, idleDelay: 1.5, shrinkScale: 0.8)?.contains("catchUpTimeConstants") == true)
-        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportDistance: 0, idleDelay: 1.5, shrinkScale: 0.8)?.contains("teleportDistance") == true)
-        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportDistance: 400, idleDelay: -1, shrinkScale: 0.8)?.contains("idleDelay") == true)
+        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 0, teleportSpeed: 400, idleDelay: 1.5, shrinkScale: 0.8)?.contains("catchUpTimeConstants") == true)
+        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportSpeed: 0, idleDelay: 1.5, shrinkScale: 0.8)?.contains("teleportSpeed") == true)
+        #expect(CursorTuning.problem(maxTimeConstant: 0.3, catchUpTimeConstants: 3, teleportSpeed: 400, idleDelay: -1, shrinkScale: 0.8)?.contains("idleDelay") == true)
     }
 }

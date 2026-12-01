@@ -113,6 +113,16 @@ public struct CaptureEventLog: Equatable, Sendable {
         (pointers.map(\.t) + clickList.map(\.t)).sorted()
     }
 
+    /// Pointer samples whose move from the previous one beats `speed` (pt/s), with the time between them floored at
+    /// `shortestInterval` so two samples logged in the same tick don't read as infinitely fast.
+    func pointerJumps(fasterThan speed: Double, shortestInterval: Double, in range: ClosedRange<Double>) -> [(t: Double, point: CGPoint)] {
+        zip(pointers, pointers.dropFirst()).compactMap { previous, next in
+            guard range.contains(next.t) else { return nil }
+            let distance = hypot(next.value.x - previous.value.x, next.value.y - previous.value.y)
+            return distance / max(next.t - previous.t, shortestInterval) > speed ? (next.t, next.value) : nil
+        }
+    }
+
     var clickTimes: [Double] {
         clickList.map(\.t)
     }
