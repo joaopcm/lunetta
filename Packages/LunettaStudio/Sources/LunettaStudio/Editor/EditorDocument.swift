@@ -3,6 +3,9 @@ import LunettaCore
 struct EditorState: Equatable {
     var selection: TrimSelection
     var zooms: [ZoomSegment]
+    var camera: CameraLayout? = nil
+    var showCamera = true
+    var mirrorCamera = false
 }
 
 @MainActor
@@ -13,12 +16,24 @@ final class EditorDocument {
     private var undoSteps: [EditorState] = []
     private var redoSteps: [EditorState] = []
     private var gestureStart: EditorState?
+    private let cameraOutput: PixelSize?
+    private let pixelsPerPoint: Double
 
-    init(_ state: EditorState) {
-        var normalized = state
-        normalized.zooms = ZoomSegment.normalized(state.zooms, duration: state.selection.duration)
+    init(_ state: EditorState, cameraOutput: PixelSize? = nil, pixelsPerPoint: Double = 1) {
+        self.cameraOutput = cameraOutput
+        self.pixelsPerPoint = pixelsPerPoint
+        let normalized = Self.normalized(state, cameraOutput: cameraOutput, pixelsPerPoint: pixelsPerPoint)
         self.state = normalized
         saved = normalized
+    }
+
+    private static func normalized(_ state: EditorState, cameraOutput: PixelSize?, pixelsPerPoint: Double) -> EditorState {
+        var normalized = state
+        normalized.zooms = ZoomSegment.normalized(state.zooms, duration: state.selection.duration)
+        if let cameraOutput {
+            normalized.camera = state.camera?.normalized(output: cameraOutput, pixelsPerPoint: pixelsPerPoint)
+        }
+        return normalized
     }
 
     var isDirty: Bool { state != saved }
@@ -28,7 +43,7 @@ final class EditorDocument {
     func apply(_ change: (inout EditorState) -> Void) {
         var next = state
         change(&next)
-        next.zooms = ZoomSegment.normalized(next.zooms, duration: next.selection.duration)
+        next = Self.normalized(next, cameraOutput: cameraOutput, pixelsPerPoint: pixelsPerPoint)
         guard next != state else { return }
         if gestureStart == nil { record(state) }
         state = next

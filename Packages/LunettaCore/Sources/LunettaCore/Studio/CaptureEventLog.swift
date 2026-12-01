@@ -122,6 +122,10 @@ public struct CaptureEventLog: Equatable, Sendable {
         return (keys[index].value, age)
     }
 
+    public var firstBubbleFrame: CGRect? {
+        bubbles.first?.value
+    }
+
     public func bubbleFrame(at t: Double) -> CGRect? {
         Self.lastIndex(in: bubbles, atOrBefore: t).map { bubbles[$0].value }
     }

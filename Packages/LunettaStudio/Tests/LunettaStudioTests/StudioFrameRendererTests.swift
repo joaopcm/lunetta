@@ -77,7 +77,8 @@ private func project(
     mode: RecordingMode = .area,
     region: CGRect = area,
     overlays: ProjectOverlays = ProjectOverlays(clicks: true, keys: true, camera: true, clickColorHex: "#FF0000", cameraMirrored: false),
-    parts: Int = 1
+    parts: Int = 1,
+    cameraParts: Set<Int> = []
 ) -> RecordingProject {
     RecordingProject(
         id: UUID(),
@@ -86,7 +87,10 @@ private func project(
         region: region,
         windowID: mode == .window ? 42 : nil,
         parts: (1...parts).map { index in
-            ProjectPart(screen: "part-\(index).screen.mp4", camera: nil, events: "part-\(index).events.jsonl", screenStartHostTime: 0, cameraStartHostTime: nil)
+            ProjectPart(
+                screen: "part-\(index).screen.mp4", camera: cameraParts.contains(index) ? "part-\(index).camera.mov" : nil,
+                events: "part-\(index).events.jsonl", screenStartHostTime: 0, cameraStartHostTime: cameraParts.contains(index) ? 0 : nil
+            )
         },
         overlays: overlays,
         output: ProjectOutput(file: URL(fileURLWithPath: "/tmp/out.mp4"), codec: .h264, frameRate: .thirty, capsToUHD: true)
@@ -383,4 +387,144 @@ private let arrowAt300x250: [CaptureEvent] = [
     for (x, y) in [(200, 27), (200, 73), (200, 22), (200, 77), (180, 50), (225, 100), (275, 100), (200, 100), (199, 100), (250, 149), (250, 150)] {
         #expect(plain.at(x, y) == during.at(x, y), "(\(x), \(y)): \(plain.at(x, y)) vs \(during.at(x, y))")
     }
+}
+
+private let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 160, height: 90))
+private let bubbleAt250x100: [CaptureEvent] = [.bubble(t: 0, frame: CGRect(x: 300, y: 150, width: 100, height: 100))]
+
+private func placed(_ center: CGPoint, height: Double, shape: CameraShape = .circle, border: Bool = true) -> CameraLayout {
+    CameraLayout(placement: CameraPlacement(center: center, height: height), shape: shape, border: border)
+}
+
+@Test func aPlacedCameraDrawsAtItsPlacement() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    studio.setCamera(placed(CGPoint(x: 0.25, y: 0.75), height: 0.3), show: true, mirrored: false)
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+
+    // 0.3 of 300 px is 90 px, centred on (100, 225).
+    #expect(frame.at(100, 225).r > 240)
+    #expect(frame.at(250, 100).isScreenGray)
+    #expect(frame.at(100, 225 + 48).isScreenGray)
+}
+
+@Test func aRoundedSquareFillsItsCornersLessThanASquareButMoreThanACircle() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    let center = CGPoint(x: 0.5, y: 0.5)
+    // 120 px square centred on (200, 150): x 140..259, y 90..209. A point 10 px in from a corner on the diagonal sits
+    // outside a 60 px circle and inside a rounded square whose corner radius is 22% of 120 px.
+    studio.setCamera(placed(center, height: 0.4, shape: .roundedSquare), show: true, mirrored: false)
+    let rounded = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+    #expect(rounded.at(152, 102).r > 200)
+    #expect(rounded.at(141, 91).isScreenGray)
+
+    studio.setCamera(placed(center, height: 0.4, shape: .circle), show: true, mirrored: false)
+    let circle = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+    #expect(circle.at(152, 102).isScreenGray)
+    #expect(circle.at(200, 150).r > 240)
+}
+
+@Test func aRectangleShowsTheWholeCameraFrame() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    studio.setCamera(placed(CGPoint(x: 0.5, y: 0.5), height: 0.3, shape: .roundedRectangle, border: false), show: true, mirrored: false)
+    let camera = split(left: CIColor(red: 0, green: 0, blue: 1), right: CIColor(red: 1, green: 0, blue: 0), width: 160, height: 90)
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: camera, part: 0, hostTime: 1), size: sourceSize)
+
+    // 90 px tall and 160 px wide, centred on (200, 150): x 120..279.
+    #expect(frame.at(126, 150).b > 240)
+    #expect(frame.at(273, 150).r > 240)
+    #expect(frame.at(118, 150).isScreenGray)
+    #expect(frame.at(281, 150).isScreenGray)
+}
+
+@Test func mirroredFlipsTheRectangle() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    studio.setCamera(placed(CGPoint(x: 0.5, y: 0.5), height: 0.3, shape: .roundedRectangle, border: false), show: true, mirrored: true)
+    let camera = split(left: CIColor(red: 0, green: 0, blue: 1), right: CIColor(red: 1, green: 0, blue: 0), width: 160, height: 90)
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: camera, part: 0, hostTime: 1), size: sourceSize)
+
+    #expect(frame.at(126, 150).r > 240)
+    #expect(frame.at(273, 150).b > 240)
+}
+
+@Test func noBorderDrawsNoRing() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    let blue = CIImage(color: CIColor(red: 0, green: 0, blue: 1)).cropped(to: CGRect(x: 0, y: 0, width: 160, height: 90))
+    studio.setCamera(placed(CGPoint(x: 0.5, y: 0.5), height: 0.4, shape: .roundedSquare, border: true), show: true, mirrored: false)
+    let ringed = render(studio.frame(screen: gray(sourceSize), camera: blue, part: 0, hostTime: 1), size: sourceSize)
+    studio.setCamera(placed(CGPoint(x: 0.5, y: 0.5), height: 0.4, shape: .roundedSquare, border: false), show: true, mirrored: false)
+    let plain = render(studio.frame(screen: gray(sourceSize), camera: blue, part: 0, hostTime: 1), size: sourceSize)
+
+    // The 1 px ring along the left edge (x 140) lightens the blue; without it the edge is plain blue.
+    #expect(ringed.at(140, 150).r > plain.at(140, 150).r + 20)
+    #expect(plain.at(140, 150).b > 240)
+}
+
+@Test func aHiddenCameraIsNotDrawnWhateverTheLayout() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    studio.setCamera(placed(CGPoint(x: 0.5, y: 0.5), height: 0.4), show: false, mirrored: false)
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+    #expect(frame.at(200, 150).isScreenGray)
+}
+
+@Test func followingTheRecordingWithAnotherShapeKeepsTheRecordedSpot() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    studio.setCamera(CameraLayout(placement: nil, shape: .roundedSquare, border: false), show: true, mirrored: false)
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+
+    // The bubble covers x 200..299, y 50..149; a rounded square fills its edges' middles and leaves its very corner.
+    #expect(frame.at(250, 100).r > 240)
+    #expect(frame.at(202, 100).r > 240)
+    #expect(frame.at(200, 50).isScreenGray)
+}
+
+@Test func aPlacementIgnoresAMovingWindow() throws {
+    let moving: [CaptureEvent] = [
+        .window(t: 0, frame: area),
+        .window(t: 2, frame: area.offsetBy(dx: 50, dy: 30)),
+        .bubble(t: 0, frame: CGRect(x: 300, y: 150, width: 100, height: 100)),
+    ]
+    let studio = try renderer(project(mode: .window), events: [moving])
+    studio.setCamera(placed(CGPoint(x: 0.75, y: 0.25), height: 0.3), show: true, mirrored: false)
+    let early = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+    let late = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 3), size: sourceSize)
+
+    #expect(early.at(300, 75).r > 240)
+    #expect(late.at(300, 75).r > 240)
+}
+
+@Test func cameraFrameFallsBackInAPartWithoutCamera() throws {
+    let studio = try renderer(project(parts: 2, cameraParts: [1]), events: [bubbleAt250x100, arrowAt300x250])
+    let inFirst = try #require(studio.cameraFrame(at: 1))
+    let inSecond = try #require(studio.cameraFrame(at: 61))
+
+    #expect(inFirst == CGRect(x: 0.5, y: 50.0 / 300, width: 0.25, height: 100.0 / 300))
+    #expect(inSecond == inFirst)
+}
+
+@Test func cameraFrameIsTheRecordingsOwnSpotUntilSomeonePlacesIt() throws {
+    let studio = try renderer(project(cameraParts: [1]), events: [bubbleAt250x100])
+    #expect(studio.cameraFrame(at: 1) == CGRect(x: 0.5, y: 50.0 / 300, width: 0.25, height: 100.0 / 300))
+
+    studio.setCamera(placed(CGPoint(x: 0.25, y: 0.75), height: 0.3), show: true, mirrored: false)
+    let placedFrame = try #require(studio.cameraFrame(at: 1))
+    #expect(abs(placedFrame.midX - 0.25) < 1e-9 && abs(placedFrame.midY - 0.75) < 1e-9)
+    #expect(abs(placedFrame.height - 0.3) < 1e-9)
+}
+
+@Test func aRecordingWithoutCameraHasNoCameraFrame() throws {
+    let studio = try renderer(project(), events: [bubbleAt250x100])
+    #expect(!studio.hasCamera)
+    #expect(studio.cameraFrame(at: 1) == nil)
+}
+
+@Test func aBubbleHangingOffTheFrameIsOutlinedWhereItIsDrawn() throws {
+    let offTheEdge: [CaptureEvent] = [.bubble(t: 0, frame: CGRect(x: 450, y: 150, width: 100, height: 100))]
+    let studio = try renderer(project(cameraParts: [1]), events: [offTheEdge])
+
+    #expect(studio.cameraFrame(at: 1) == CGRect(x: 350.0 / 400, y: 50.0 / 300, width: 0.25, height: 100.0 / 300))
+
+    studio.setCamera(CameraLayout(placement: nil, shape: .roundedSquare, border: false), show: true, mirrored: false)
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+    #expect(frame.at(380, 100).r > 240)
+    #expect(frame.at(320, 100).isScreenGray)
 }

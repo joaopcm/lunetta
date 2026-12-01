@@ -935,6 +935,347 @@ private final class Calls {
     }
 }
 
+
+@MainActor @Suite(.serialized) struct CameraEditingTests {
+    private let screen = NSScreen.main ?? NSScreen.screens[0]
+    private static let placedInTheMiddle = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.5, y: 0.5), height: 0.45), shape: .circle, border: true)
+
+    private func open(_ fixture: Fixture, _ calls: CameraCalls = CameraCalls()) async throws(RenderError) -> RecordingEditor {
+        try await RecordingEditor.open(
+            project: fixture.project, folder: fixture.folder, on: screen,
+            onSave: {
+                calls.saved.append($0)
+                return true
+            },
+            onClose: {}
+        )
+    }
+
+    private func event(_ type: NSEvent.EventType, at point: CGPoint, on view: NSView, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        let window = try #require(view.window)
+        return try #require(NSEvent.mouseEvent(
+            with: type, location: view.convert(point, to: nil), modifierFlags: modifiers, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+    }
+
+    private func click(_ view: NSView, at point: CGPoint) throws {
+        view.mouseDown(with: try event(.leftMouseDown, at: point, on: view))
+        view.mouseUp(with: try event(.leftMouseUp, at: point, on: view))
+    }
+
+    private func drag(_ view: NSView, from start: CGPoint, to end: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws {
+        view.mouseDown(with: try event(.leftMouseDown, at: start, on: view, modifiers: modifiers))
+        view.mouseDragged(with: try event(.leftMouseDragged, at: end, on: view, modifiers: modifiers))
+        view.mouseUp(with: try event(.leftMouseUp, at: end, on: view, modifiers: modifiers))
+    }
+
+    private func key(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ))
+    }
+
+    private func cameraCenter(_ editor: RecordingEditor) throws -> CGPoint {
+        let rect = try #require(editor.interaction.cameraRect())
+        return CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    private func zoom(_ start: Double, _ end: Double) -> ZoomSegment {
+        ZoomSegment(id: UUID(), start: start, end: end, level: 2, spot: CGPoint(x: 0.5, y: 0.5), follow: .locked)
+    }
+
+    @Test func aClickOnTheCameraSelectsItWithoutPlacingIt() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+
+        try click(editor.interaction, at: try cameraCenter(editor))
+
+        #expect(editor.isCameraSelected)
+        #expect(editor.document.state.camera == nil)
+        #expect(!editor.cameraInspector.isHidden)
+        #expect(editor.previewTrailing.constant == -(ZoomInspector.width + 16))
+        #expect(!editor.isDirty)
+    }
+
+    @Test func draggingTheCameraPlacesItAndOneUndoFollowsTheRecordingAgain() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        let start = try cameraCenter(editor)
+
+        try drag(editor.interaction, from: start, to: CGPoint(x: start.x + 40, y: start.y + 30), modifiers: .command)
+
+        let placement = try #require(editor.document.state.camera?.placement)
+        #expect(placement.center.x > 0.15)
+        #expect(editor.renderer.camera.layout?.placement == placement)
+        #expect(editor.window.performKeyEquivalent(with: try key("z", keyCode: 6, modifiers: .command, in: editor.window)))
+        #expect(editor.document.state.camera == nil)
+        #expect(!editor.isDirty)
+    }
+
+    @Test func draggingTheEdgeResizesAroundTheCentreWithinTheRange() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.camera = Self.placedInTheMiddle
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        // CI's 1× screen gave a preview small enough that a 5% pull stayed under the 3 pt drag threshold (run 46543980955).
+        editor.window.setContentSize(CGSize(width: 1200, height: 900))
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+        let rect = try #require(editor.interaction.cameraRect())
+        #expect(rect.width * 0.05 > 2 * PreviewInteractionView.dragThreshold, "\(rect)")
+        let grab = CGPoint(x: rect.maxX - 4, y: rect.midY)
+        let pulled = CGPoint(x: rect.midX + (grab.x - rect.midX) * 0.95, y: rect.midY)
+
+        try drag(editor.interaction, from: grab, to: pulled, modifiers: .command)
+
+        let placement = try #require(editor.document.state.camera?.placement)
+        #expect(abs(placement.height - 0.45 * 0.95) < 2e-3, "\(placement.height)")
+        #expect(abs(placement.center.x - 0.5) < 1e-6 && abs(placement.center.y - 0.5) < 1e-6)
+    }
+
+    @Test func resizingWithoutCommandKeepsTheCentre() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.3, y: 0.3), height: 0.45), shape: .circle, border: true)
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.window.setContentSize(CGSize(width: 1200, height: 900))
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+        let before = try #require(editor.document.state.camera?.placement)
+        let rect = try #require(editor.interaction.cameraRect())
+        let grab = CGPoint(x: rect.maxX - 3, y: rect.midY)
+
+        try drag(editor.interaction, from: grab, to: CGPoint(x: grab.x - 0.1 * (grab.x - rect.midX), y: grab.y))
+
+        let after = try #require(editor.document.state.camera?.placement)
+        #expect(after.height < before.height)
+        #expect(abs(after.center.x - before.center.x) < 1e-6 && abs(after.center.y - before.center.y) < 1e-6, "\(before.center) → \(after.center)")
+    }
+
+    @Test func itSnapsToTheMiddleAndCommandSkipsSnapping() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.4, y: 0.5), height: 0.4), shape: .circle, border: true)
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        let start = try cameraCenter(editor)
+        let width = editor.interaction.bounds.width
+        let nearlyMiddle = CGPoint(x: start.x + 0.1 * width - 5, y: start.y)
+
+        try drag(editor.interaction, from: start, to: nearlyMiddle)
+        let snapped = try #require(editor.document.state.camera?.placement)
+        #expect(abs(snapped.center.x - 0.5) < 1e-6, "\(snapped.center.x)")
+
+        editor.undo()
+        try drag(editor.interaction, from: start, to: nearlyMiddle, modifiers: .command)
+        let free = try #require(editor.document.state.camera?.placement)
+        #expect(abs(free.center.x - (0.5 - 5 / width)) < 1e-3, "\(free.center.x)")
+    }
+
+    @Test func aClickOutsideTheCameraWithOneZoomSelectedSetsTheSpot() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = zoom(1, 3)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.zoomLane.onSelect([block.id])
+        editor.timeline.onScrub(2)
+
+        let bounds = editor.interaction.bounds
+        try click(editor.interaction, at: CGPoint(x: bounds.maxX - 0.5, y: bounds.maxY - 0.5))
+
+        let spot = try #require(editor.zooms.first?.spot)
+        #expect(abs(spot.x - 0.75) < 3e-3 && abs(spot.y - 0.75) < 3e-3, "\(spot)")
+        #expect(!editor.isCameraSelected)
+    }
+
+    @Test func aClickOutsideWithNoZoomSelectedDeselectsTheCamera() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.selectCamera()
+        #expect(editor.isCameraSelected)
+
+        let bounds = editor.interaction.bounds
+        try click(editor.interaction, at: CGPoint(x: bounds.maxX - 2, y: bounds.maxY - 2))
+
+        #expect(!editor.isCameraSelected)
+        #expect(editor.previewTrailing.constant == 0)
+    }
+
+    @Test func selectingTheCameraDeselectsZoomsAndTheReverse() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = zoom(1, 3)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture)
+        defer { editor.close() }
+
+        editor.zoomLane.onSelect([block.id])
+        editor.selectCamera()
+        #expect(editor.selectedZooms.isEmpty && editor.isCameraSelected)
+        #expect(editor.inspector.isHidden && !editor.cameraInspector.isHidden)
+
+        editor.zoomLane.onSelect([block.id])
+        #expect(!editor.isCameraSelected && editor.selectedZooms == [block.id])
+        #expect(!editor.inspector.isHidden && editor.cameraInspector.isHidden)
+    }
+
+    @Test func mouseDownOnTheCameraPausesPlayback() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        let center = try cameraCenter(editor)
+        editor.window.sendEvent(try key(" ", keyCode: 49, in: editor.window))
+        #expect(editor.isPlaying)
+
+        editor.interaction.mouseDown(with: try event(.leftMouseDown, at: center, on: editor.interaction))
+        #expect(!editor.isPlaying)
+        editor.interaction.mouseUp(with: try event(.leftMouseUp, at: center, on: editor.interaction))
+    }
+
+    @Test func theCameraButtonSelectsTheCameraAndOpensItsInspector() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        #expect(editor.transport.cameraButton.isEnabled)
+
+        editor.transport.cameraButton.performClick(nil)
+
+        #expect(editor.isCameraSelected && !editor.cameraInspector.isHidden)
+    }
+
+    @Test func aRecordingWithoutCameraDisablesTheButton() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.parts[0].camera = nil
+        fixture.project.parts[0].cameraStartHostTime = nil
+        let editor = try await open(fixture)
+        defer { editor.close() }
+
+        #expect(!editor.transport.cameraButton.isEnabled)
+        #expect(editor.transport.cameraButton.toolTip == "This recording has no camera")
+        #expect(editor.interaction.cameraRect() == nil)
+    }
+
+    @Test func inspectorShapeBorderMirrorAndShowChangeTheLayout() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.selectCamera()
+
+        editor.cameraInspector.onShape(.roundedRectangle)
+        editor.cameraInspector.onBorder(false)
+        editor.cameraInspector.onMirror(true)
+        editor.cameraInspector.onShow(false)
+
+        let state = editor.document.state
+        #expect(state.camera == CameraLayout(placement: nil, shape: .roundedRectangle, border: false))
+        #expect(state.mirrorCamera && !state.showCamera)
+        #expect(editor.renderer.camera == CameraState(layout: state.camera, show: false, mirrored: true))
+        #expect(editor.cameraInspector.shapeControl.selectedSegment == 2)
+    }
+
+    @Test func useRecordedPositionClearsOnlyThePlacement() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.5, y: 0.5), height: 0.45), shape: .roundedSquare, border: false)
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.selectCamera()
+        #expect(editor.cameraInspector.useRecordedButton.isEnabled)
+
+        editor.cameraInspector.onUseRecordedPosition()
+
+        #expect(editor.document.state.camera == CameraLayout(placement: nil, shape: .roundedSquare, border: false))
+        #expect(!editor.cameraInspector.useRecordedButton.isEnabled)
+    }
+
+    @Test func theSizeSliderEndsAtTheNoUpscaleCap() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.selectCamera()
+
+        let range = CameraLayout.heightRange(shape: .circle, output: PixelSize(width: 320, height: 240), pixelsPerPoint: 1)
+        #expect(editor.cameraInspector.sizeSlider.maxValue == range.upperBound)
+        #expect(editor.cameraInspector.sizeSlider.minValue == range.lowerBound)
+    }
+
+    @Test func deleteHidesTheCameraAndSaysSo() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.selectCamera()
+
+        editor.window.sendEvent(try key("\u{7f}", keyCode: 51, in: editor.window))
+
+        #expect(!editor.document.state.showCamera)
+        #expect(editor.caption == "Camera hidden")
+        #expect(editor.isDirty)
+        editor.undo()
+        #expect(editor.document.state.showCamera)
+    }
+
+    @Test func savingWritesTheCameraLayout() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = CameraCalls()
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+        editor.selectCamera()
+        editor.cameraInspector.onShape(.roundedSquare)
+        editor.cameraInspector.onMirror(true)
+        editor.cameraInspector.onShow(false)
+
+        editor.save()
+
+        let saved = try #require(calls.saved.last)
+        #expect(saved.camera == CameraLayout(placement: nil, shape: .roundedSquare, border: true))
+        #expect(saved.overlays.cameraMirrored && !saved.overlays.camera)
+        #expect(!editor.isDirty)
+    }
+
+    @Test func theMinimumWindowFitsEitherInspector() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = zoom(1, 3)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.window.setContentSize(RecordingEditor.minimumContentSize)
+
+        for open in [{ editor.selectCamera() }, { editor.zoomLane.onSelect([block.id]) }] as [() -> Void] {
+            open()
+            editor.window.contentView?.layoutSubtreeIfNeeded()
+            let shown = editor.cameraInspector.isHidden ? editor.inspector as NSView : editor.cameraInspector
+            let why = "inspector \(shown.frame), fitting \(shown.fittingSize), timeline top \(editor.timelinePanel.frame.maxY), content \(editor.window.contentLayoutRect)"
+            #expect(editor.window.contentView?.frame.size == RecordingEditor.minimumContentSize, "\(why)")
+            #expect(shown.frame.minY >= editor.timelinePanel.frame.maxY + 15.5, "\(why)")
+            #expect(shown.frame.maxY <= editor.window.contentLayoutRect.maxY + 0.5, "\(why)")
+            #expect(abs(shown.frame.height - shown.fittingSize.height) < 0.5, "\(why)")
+        }
+    }
+}
+
+@MainActor
+private final class CameraCalls {
+    var saved: [RecordingProject] = []
+}
+
 extension NSView {
     var allSubviews: [NSView] {
         subviews + subviews.flatMap(\.allSubviews)

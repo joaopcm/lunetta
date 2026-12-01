@@ -575,6 +575,33 @@ private struct CompositionFrame {
         #expect(exported.bytes == previewed.bytes, "1.9 s into the trimmed export is 2.4 s into the recording, 0.4 s into part 2")
     }
 
+    @Test func theEditorCompositionKeepsTheCameraWhenHidden() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.overlays.camera = false
+
+        let export = try await ProjectComposition.make(project: fixture.project, folder: fixture.folder)
+        let editor = try await ProjectComposition.makeUntrimmed(project: fixture.project, folder: fixture.folder, previewSize: nil, includeCameraWhenHidden: true)
+
+        #expect(try await export.asset.loadTracks(withMediaType: .video).count == 1)
+        #expect(try await editor.asset.loadTracks(withMediaType: .video).count == 2)
+        #expect(!editor.renderer.camera.show)
+    }
+
+    @Test func exportAndPreviewAgreeOnAPlacedCamera() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.7, y: 0.6), height: 0.3), shape: .roundedRectangle, border: true)
+
+        let export = try await ProjectComposition.make(project: fixture.project, folder: fixture.folder)
+        let preview = try await ProjectComposition.makeUntrimmed(project: fixture.project, folder: fixture.folder, previewSize: nil, includeCameraWhenHidden: true)
+        let exported = try await CompositionFrame(export, at: CMTime(value: 30, timescale: 30))
+        let previewed = try await CompositionFrame(preview, at: CMTime(value: 30, timescale: 30))
+
+        #expect(exported.bytes == previewed.bytes)
+        #expect(export.renderer.camera.layout?.placement != nil)
+    }
+
     @Test func anUntrimmedCompositionCoversTheWholeRecording() async throws {
         var fixture = try await Fixture.make()
         defer { fixture.remove() }

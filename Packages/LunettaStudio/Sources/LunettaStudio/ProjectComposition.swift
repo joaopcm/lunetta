@@ -9,15 +9,19 @@ public struct ProjectComposition {
     public let videoComposition: AVVideoComposition
     public let audioMix: AVAudioMix?
     public let outputSize: PixelSize
+    public let fullOutputSize: PixelSize
+    public let pixelsPerPoint: Double
     public let timeline: ProjectTimeline
     public let renderer: StudioFrameRenderer
     public let losslessHeadroom: Double
 
     /// Checks every file and value the renderer would otherwise quietly draw without, so a broken project fails here,
     /// naming what's wrong, instead of rendering without its cursor or camera.
-    public static func make(project: RecordingProject, folder: URL, previewSize: PixelSize? = nil) async throws(RenderError) -> ProjectComposition {
+    public static func make(
+        project: RecordingProject, folder: URL, previewSize: PixelSize? = nil, includeCameraWhenHidden: Bool = false
+    ) async throws(RenderError) -> ProjectComposition {
         do {
-            return try await build(project: project, folder: folder, previewSize: previewSize)
+            return try await build(project: project, folder: folder, previewSize: previewSize, includeCameraWhenHidden: includeCameraWhenHidden)
         } catch let error as RenderError {
             throw error
         } catch {
@@ -25,10 +29,12 @@ public struct ProjectComposition {
         }
     }
 
-    public static func makeUntrimmed(project: RecordingProject, folder: URL, previewSize: PixelSize?) async throws(RenderError) -> ProjectComposition {
+    public static func makeUntrimmed(
+        project: RecordingProject, folder: URL, previewSize: PixelSize?, includeCameraWhenHidden: Bool = false
+    ) async throws(RenderError) -> ProjectComposition {
         var whole = project
         whole.trim = nil
-        return try await make(project: whole, folder: folder, previewSize: previewSize)
+        return try await make(project: whole, folder: folder, previewSize: previewSize, includeCameraWhenHidden: includeCameraWhenHidden)
     }
 
     public static func outputSize(project: RecordingProject, folder: URL) async throws(RenderError) -> PixelSize {
@@ -46,7 +52,11 @@ public struct ProjectComposition {
         RenderSize.output(for: firstScreen.pixelSize, capsToUHD: project.output.capsToUHD)
     }
 
-    private static func build(project: RecordingProject, folder: URL, previewSize: PixelSize?) async throws -> ProjectComposition {
+    public static func pixelsPerPoint(of project: RecordingProject, output: PixelSize) -> Double {
+        project.region.width > 0 ? Double(output.width) / Double(project.region.width) : 1
+    }
+
+    private static func build(project: RecordingProject, folder: URL, previewSize: PixelSize?, includeCameraWhenHidden: Bool) async throws -> ProjectComposition {
         guard SRGBColor(hex: project.overlays.clickColorHex) != nil else {
             throw RenderError.readerFailed("the project's click color \"\(project.overlays.clickColorHex)\" isn't a #RRGGBB color")
         }
@@ -87,7 +97,7 @@ public struct ProjectComposition {
             }
 
             var hasCamera = false
-            if project.overlays.camera, let file = part.camera, let cameraStart = part.cameraStartHostTime {
+            if project.overlays.camera || includeCameraWhenHidden, let file = part.camera, let cameraStart = part.cameraStartHostTime {
                 let camera = try await Media.load(file, in: folder)
                 let offset = CMTime(seconds: cameraStart - part.screenStartHostTime, preferredTimescale: camera.timeScale)
                 let shown = CMTimeRange(start: offset, duration: camera.videoRange.duration).intersection(kept)
@@ -124,7 +134,10 @@ public struct ProjectComposition {
         var whole = project
         whole.trim = nil
         let untrimmed = ProjectTimeline(project: whole, partDurations: screens.map(\.videoRange.duration.seconds))
-        let renderer = StudioFrameRenderer(project: project, logs: logs, cursors: cursors, sourceSize: source, outputSize: output, untrimmed: untrimmed)
+        let pointScale = Self.pixelsPerPoint(of: project, output: fullSize)
+        var drawn = project
+        drawn.camera = project.camera?.normalized(output: fullSize, pixelsPerPoint: pointScale)
+        let renderer = StudioFrameRenderer(project: drawn, logs: logs, cursors: cursors, sourceSize: source, outputSize: output, untrimmed: untrimmed)
         let videoComposition = AVMutableVideoComposition()
         videoComposition.customVideoCompositorClass = StudioCompositor.self
         videoComposition.renderSize = CGSize(width: output.width, height: output.height)
@@ -142,7 +155,8 @@ public struct ProjectComposition {
             )
         }
         return ProjectComposition(
-            asset: composition, screenOnly: screenOnly, videoComposition: videoComposition, audioMix: nil, outputSize: output, timeline: timeline,
+            asset: composition, screenOnly: screenOnly, videoComposition: videoComposition, audioMix: nil, outputSize: output,
+            fullOutputSize: fullSize, pixelsPerPoint: pointScale, timeline: timeline,
             renderer: renderer,
             losslessHeadroom: min(Double(source.width) / Double(fullSize.width), Double(source.height) / Double(fullSize.height))
         )

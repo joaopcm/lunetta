@@ -1,4 +1,5 @@
 import AVFoundation
+import LunettaCore
 
 enum CameraTakeError: LocalizedError, Equatable {
     case writerFailed(String)
@@ -18,7 +19,7 @@ struct CameraTake: Sendable {
 /// Writes the camera's frames to one H.264 file at the session's 1280x720 preset. The file's clock starts at the first
 /// frame, and `startHostTime` says when that was on the host clock, the one ScreenCaptureKit stamps its frames with.
 final class CameraFileWriter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    static let size = CGSize(width: 1280, height: 720)
+    static let size = CGSize(width: CameraFormat.frameSize.width, height: CameraFormat.frameSize.height)
 
     private let url: URL
     private let clock: CMClock?
