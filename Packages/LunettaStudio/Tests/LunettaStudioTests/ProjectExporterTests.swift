@@ -575,6 +575,28 @@ private struct CompositionFrame {
         #expect(exported.bytes == previewed.bytes, "1.9 s into the trimmed export is 2.4 s into the recording, 0.4 s into part 2")
     }
 
+    @Test func exportMatchesPreviewWithStyledCursor() async throws {
+        let moves: [CaptureEvent] = [
+            .pointer(t: 1000.5, x: 260, y: 220),
+            .pointer(t: 1000.7, x: 330, y: 260),
+            .click(t: 1001, x: 330, y: 260),
+            .pointer(t: 1001.3, x: 200, y: 180),
+        ]
+        var fixture = try await Fixture.make(extraEvents: [moves, []])
+        defer { fixture.remove() }
+        fixture.project.cursor = CursorStyle(visible: true, size: 2, smoothing: 1, hidesWhenIdle: true, clickEffect: .shrink)
+
+        let export = try await ProjectComposition.make(project: fixture.project, folder: fixture.folder)
+        let preview = try await ProjectComposition.makeUntrimmed(project: fixture.project, folder: fixture.folder, previewSize: nil, includeCameraWhenHidden: true)
+        #expect(preview.renderer.cursor == fixture.project.cursor)
+        for frame in [21, 31, 40] {
+            let exported = try await CompositionFrame(export, at: CMTime(value: CMTimeValue(frame), timescale: 30))
+            let previewed = try await CompositionFrame(preview, at: CMTime(value: CMTimeValue(frame), timescale: 30))
+            #expect(exported.cursorPixels > 64, "size 2 draws the 8x8 cursor bigger: \(exported.cursorPixels)")
+            #expect(exported.bytes == previewed.bytes, "frame \(frame)")
+        }
+    }
+
     @Test func theEditorCompositionKeepsTheCameraWhenHidden() async throws {
         var fixture = try await Fixture.make()
         defer { fixture.remove() }
