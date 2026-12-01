@@ -135,12 +135,15 @@ public struct CaptureEventLog: Equatable, Sendable {
         releases.filter { range.contains($0) }
     }
 
+    /// A press whose release never reached the log (AppKit's nested tracking loops swallow some mouse-ups) isn't held:
+    /// a press is held only until the first release logged before the next press.
     public func buttonHeld(at t: Double) -> Bool {
-        guard let click = Self.lastIndex(in: clickList, atOrBefore: t).map({ clickList[$0].t }) else { return false }
-        guard let release = Self.lastIndex(count: releases.count, atOrBefore: t, time: { releases[$0] }).map({ releases[$0] }) else {
-            return !releases.isEmpty
-        }
-        return release < click
+        guard let index = Self.lastIndex(in: clickList, atOrBefore: t) else { return false }
+        let press = clickList[index].t
+        let nextPress = index + 1 < clickList.count ? clickList[index + 1].t : .infinity
+        let first = releases.partitioningIndex { $0 >= press }
+        guard first < releases.count, releases[first] <= nextPress else { return false }
+        return t < releases[first]
     }
 
     public func keyTimes(in range: ClosedRange<Double>) -> [Double] {

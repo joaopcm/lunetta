@@ -87,6 +87,47 @@ struct CursorPathTests {
         }
     }
 
+    @Test func aLostReleaseKeepsSmoothing() {
+        let events = samples(from: 0, to: 3) { (t: Double) -> CGPoint in CGPoint(x: 200 * t, y: 300 + 3 * sin(2 * .pi * 12 * t)) }
+            + [.click(t: 0.5, x: 100, y: 300), .click(t: 2.5, x: 500, y: 300), .release(t: 2.56)]
+        let log = CaptureEventLog(events)
+        let smoothed = CursorPath(log: log, span: 0...3, smoothing: 1, frameRate: .sixty)
+        for t in stride(from: 1.0, through: 2.0, by: step / 3) {
+            let y: Double = smoothed.pointer(at: t)!.y
+            #expect(abs(y - 300) <= 1)
+        }
+    }
+
+    @Test func aHeldClickOffThePathEasesOntoIt() {
+        let events = samples(from: 0, to: 2) { _ in CGPoint(x: 400, y: 200) }
+            + [.click(t: 1, x: 415, y: 200), .release(t: 1.08)]
+        let log = CaptureEventLog(events)
+        let smoothed = CursorPath(log: log, span: 0...2, smoothing: 1, frameRate: .sixty)
+        #expect(smoothed.pointer(at: 1) == CGPoint(x: 415, y: 200))
+        let times: [Double] = stride(from: 1.0, through: 1.1, by: 1.0 / 960).map { $0 }
+        let outputs: [CGPoint] = times.map { smoothed.pointer(at: $0)! }
+        for (a, b) in zip(outputs, outputs.dropFirst()) {
+            #expect(distance(a, b) <= 1)
+        }
+        #expect(smoothed.pointer(at: 1 + 2 * step) == CGPoint(x: 400, y: 200))
+    }
+
+    @Test func doubleClickWithReleasesNoJump() {
+        var events = samples(from: 0, to: 0.5) { _ in CGPoint(x: 0, y: 0) }
+        events += samples(from: 0.5 + step, to: 0.9) { (t: Double) -> CGPoint in CGPoint(x: 600 * (t - 0.5) / 0.4, y: 0) }
+        events += samples(from: 0.9 + step, to: 2) { _ in CGPoint(x: 600, y: 0) }
+        events += [.click(t: 1.0, x: 600, y: 0), .release(t: 1.08), .click(t: 1.2, x: 602, y: 1), .release(t: 1.28)]
+        let log = CaptureEventLog(events)
+        let smoothed = CursorPath(log: log, span: 0...2, smoothing: 1, frameRate: .sixty)
+        #expect(smoothed.pointer(at: 1.0) == CGPoint(x: 600, y: 0))
+        #expect(smoothed.pointer(at: 1.2) == CGPoint(x: 602, y: 1))
+        let times: [Double] = stride(from: 0.8, through: 1.4, by: 1.0 / 960).map { $0 }
+        let outputs: [CGPoint] = times.map { smoothed.pointer(at: $0)! }
+        for (a, b) in zip(outputs, outputs.dropFirst()) {
+            #expect(distance(a, b) <= 2.5)
+        }
+    }
+
     @Test func exactAtAReleaseBetweenFrames() {
         var events = samples(from: 0, to: 1) { _ in CGPoint(x: 50, y: 50) }
         events += stride(from: 1.003, through: 3, by: 1.0 / 97).map { (t: Double) -> CaptureEvent in

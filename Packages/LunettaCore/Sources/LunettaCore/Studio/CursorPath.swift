@@ -46,7 +46,10 @@ public struct CursorPath: Sendable {
         guard !table.isEmpty, span.contains(t) else { return raw }
         let next = Self.count(of: clicks, before: t)
         if next < clicks.count, clicks[next].t == t { return clicks[next].point }
-        if log.buttonHeld(at: t) { return raw }
+        if log.buttonHeld(at: t) {
+            guard next > 0 else { return raw }
+            return heldPoint(raw: raw, at: t, after: clicks[next - 1])
+        }
         let passed = Self.count(of: anchors, atOrBefore: t)
         let previous = passed > 0 ? anchors[passed - 1] : nil
         let base = spring(at: t, raw: raw, previous: previous)
@@ -56,6 +59,15 @@ public struct CursorPath: Sendable {
         guard t > windowStart else { return base }
         let u = (t - windowStart) / (click.t - windowStart)
         return lerp(base, click.point, u * u * (3 - 2 * u))
+    }
+
+    // A click is logged where the pointer was when AppKit saw it, which can sit off the sampled path (19.9 pt on 1 of 36
+    // real clicks, 2026-12-01 tuning); easing that gap out over two frames keeps a held press from hopping onto the path.
+    private func heldPoint(raw: CGPoint, at t: Double, after click: Anchor) -> CGPoint {
+        guard let rawAtClick = log.pointer(at: click.t) else { return raw }
+        let u = min(max((t - click.t) / (2 * step), 0), 1)
+        let remaining = 1 - u * u * (3 - 2 * u)
+        return CGPoint(x: raw.x + (click.point.x - rawAtClick.x) * remaining, y: raw.y + (click.point.y - rawAtClick.y) * remaining)
     }
 
     private func spring(at t: Double, raw: CGPoint, previous: Anchor?) -> CGPoint {
