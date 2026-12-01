@@ -24,6 +24,7 @@ struct RecordingProjectTests {
         var json = try #require(JSONSerialization.jsonObject(with: project().encoded()) as? [String: Any])
         json["schemaVersion"] = schemaVersion
         json.removeValue(forKey: "zooms")
+        json.removeValue(forKey: "camera")
         return try JSONSerialization.data(withJSONObject: json)
     }
 
@@ -45,13 +46,13 @@ struct RecordingProjectTests {
     }
 
     @Test func aNewerSchemaSaysWhichVersionsAreInvolved() throws {
-        let data = Data(#"{"schemaVersion": 4}"#.utf8)
+        let data = Data(#"{"schemaVersion": 5}"#.utf8)
         let error = try #require(throws: ProjectError.self) {
             try RecordingProject.decode(data, file: "p.json")
         }
-        #expect(error == .unsupportedVersion(found: 4, supported: 3, file: "p.json"))
+        #expect(error == .unsupportedVersion(found: 5, supported: 4, file: "p.json"))
         let description = try #require(error.errorDescription)
-        #expect(description.contains("4") && description.contains("3") && description.contains("p.json"))
+        #expect(description.contains("5") && description.contains("4") && description.contains("p.json"))
     }
 
     @Test func aVersion1ProjectLoadsAsTheCurrentVersionWithNoTrim() throws {
@@ -61,7 +62,7 @@ struct RecordingProjectTests {
         json.removeValue(forKey: "trim")
         json.removeValue(forKey: "zooms")
         let decoded = try RecordingProject.decode(JSONSerialization.data(withJSONObject: json), file: "p.json")
-        #expect(decoded.schemaVersion == 3)
+        #expect(decoded.schemaVersion == 4)
         #expect(decoded.trim == nil)
         #expect(decoded.origin == .recorded)
     }
@@ -86,7 +87,7 @@ struct RecordingProjectTests {
     @Test func aVersion2ProjectOpensWithNoZooms() throws {
         let project = try RecordingProject.decode(fixtureJSON(schemaVersion: 2), file: "project.json")
         #expect(project.zooms.isEmpty)
-        #expect(project.schemaVersion == 3)
+        #expect(project.schemaVersion == 4)
     }
 
     @Test func zoomsRoundTrip() throws {
@@ -122,10 +123,31 @@ struct RecordingProjectTests {
         #expect(project.normalizingZooms(duration: 20).zooms == [ZoomSegment(id: id, start: 2, end: 20, level: 2, spot: .zero, follow: .locked)])
     }
 
-    @Test func aVersion4ProjectNamesTheNewerLunetta() throws {
-        #expect(throws: ProjectError.unsupportedVersion(found: 4, supported: 3, file: "p")) {
-            try RecordingProject.decode(fixtureJSON(schemaVersion: 4), file: "p")
+    @Test func aVersion5ProjectNamesTheNewerLunetta() throws {
+        #expect(throws: ProjectError.unsupportedVersion(found: 5, supported: 4, file: "p")) {
+            try RecordingProject.decode(fixtureJSON(schemaVersion: 5), file: "p")
         }
+    }
+
+    @Test func aVersion3ProjectOpensWithNoCameraLayout() throws {
+        let project = try RecordingProject.decode(fixtureJSON(schemaVersion: 3), file: "project.json")
+        #expect(project.camera == nil)
+        #expect(project.schemaVersion == 4)
+    }
+
+    @Test func cameraLayoutRoundTrips() throws {
+        var project = project()
+        project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.25, y: 0.75), height: 0.3), shape: .roundedRectangle, border: false)
+        #expect(try RecordingProject.decode(project.encoded(), file: "p").camera == project.camera)
+        project.camera = CameraLayout(placement: nil, shape: .roundedSquare, border: true)
+        #expect(try RecordingProject.decode(project.encoded(), file: "p").camera == project.camera)
+    }
+
+    @Test func aDecodedPlacementIsClampedToTheFrame() throws {
+        var json = try #require(JSONSerialization.jsonObject(with: project().encoded()) as? [String: Any])
+        json["camera"] = ["placement": ["center": [3, -2], "height": 7], "shape": "circle", "border": true]
+        let decoded = try RecordingProject.decode(JSONSerialization.data(withJSONObject: json), file: "p")
+        #expect(decoded.camera?.placement == CameraPlacement(center: CGPoint(x: 1, y: 0), height: 1))
     }
 
     @Test func garbageIsUnreadableAndNamesTheFile() throws {

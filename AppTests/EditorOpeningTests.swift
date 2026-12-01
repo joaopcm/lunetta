@@ -156,10 +156,10 @@ import Testing
     let folder = library.store.folder(for: id)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let projectFile = folder.appending(path: "project.json")
-    try Data(#"{"schemaVersion": 4}"#.utf8).write(to: projectFile)
+    try Data(#"{"schemaVersion": 5}"#.utf8).write(to: projectFile)
     try ProjectLink.write(id, to: file)
 
-    await #expect(throws: ProjectError.unsupportedVersion(found: 4, supported: RecordingProject.currentSchemaVersion, file: projectFile.path)) {
+    await #expect(throws: ProjectError.unsupportedVersion(found: 5, supported: RecordingProject.currentSchemaVersion, file: projectFile.path)) {
         try await EditorOpening.project(for: file, store: library.store, settings: library.settings, now: library.now)
     }
 
