@@ -1,5 +1,6 @@
 import AppKit
 import LunettaCore
+import LunettaUI
 
 final class PreviewInteractionView: NSView {
     // ZoomLaneView turns any movement into a drag; 3 pt keeps a click with a little hand shake from moving the camera.
@@ -39,6 +40,8 @@ final class PreviewInteractionView: NSView {
 
     private var press: Press?
     private var clickedElsewhere = false
+    private var pointerVelocity = PointerVelocity()
+    private var glide: (motion: CameraGlide, ticker: FrameTicker)?
 
     override var isFlipped: Bool { false }
     override var acceptsFirstResponder: Bool { true }
@@ -49,6 +52,7 @@ final class PreviewInteractionView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        settle()
         let point = convert(event.locationInWindow, from: nil)
         guard let rect = cameraRect(), contains(point, in: rect) else {
             press = nil
@@ -58,6 +62,8 @@ final class PreviewInteractionView: NSView {
         clickedElsewhere = false
         let band = min(CameraBubbleGeometry.edgeWidth, min(rect.width, rect.height) / 3)
         press = Press(start: point, rect: rect, mode: contains(point, in: rect.insetBy(dx: band, dy: band)) ? .move : .resize)
+        pointerVelocity = PointerVelocity()
+        pointerVelocity.add(point, at: event.timestamp)
         window?.makeFirstResponder(self)
         onCameraPressed()
     }
@@ -65,6 +71,7 @@ final class PreviewInteractionView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard var current = press else { return }
         let point = convert(event.locationInWindow, from: nil)
+        pointerVelocity.add(point, at: event.timestamp)
         if !current.dragging {
             guard hypot(point.x - current.start.x, point.y - current.start.y) > Self.dragThreshold else { return }
             current.dragging = true
@@ -76,18 +83,51 @@ final class PreviewInteractionView: NSView {
         case .resize: resized(current.rect, from: current.start, to: point)
         }
         let snapped = current.mode == .move && !event.modifierFlags.contains(.command) ? snap(moved) : moved
-        onCameraChange(CGRect(x: snapped.minX / bounds.width, y: snapped.minY / bounds.height, width: snapped.width / bounds.width, height: snapped.height / bounds.height))
+        onCameraChange(unit(snapped))
     }
 
     override func mouseUp(with event: NSEvent) {
         if let current = press {
             press = nil
-            if current.dragging { onGestureEnded() }
+            if current.dragging, !startGlide(after: current, releasedAt: event.timestamp) { onGestureEnded() }
             onCameraReleased()
         } else if clickedElsewhere {
             clickedElsewhere = false
             onClick(convert(event.locationInWindow, from: nil))
         }
+    }
+
+    /// The glide stays part of the drag's gesture, so one undo takes back the drag and the slide after it.
+    private func startGlide(after press: Press, releasedAt time: TimeInterval) -> Bool {
+        guard press.mode == .move, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let rect = cameraRect(),
+              let motion = CameraGlide(frame: rect, velocity: pointerVelocity.velocity(releasedAt: time), within: bounds)
+        else { return false }
+        let ticker = FrameTicker(on: self) { [weak self] seconds in self?.advanceGlide(by: seconds) ?? false }
+        glide = (motion, ticker)
+        return true
+    }
+
+    private func advanceGlide(by seconds: Double) -> Bool {
+        guard var motion = glide?.motion, bounds.width > 0, bounds.height > 0 else {
+            settle()
+            return false
+        }
+        motion.advance(by: seconds)
+        glide?.motion = motion
+        onCameraChange(unit(motion.frame))
+        if motion.isResting { settle() }
+        return !motion.isResting
+    }
+
+    private func settle() {
+        guard let glide else { return }
+        self.glide = nil
+        glide.ticker.stop()
+        onGestureEnded()
+    }
+
+    private func unit(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX / bounds.width, y: rect.minY / bounds.height, width: rect.width / bounds.width, height: rect.height / bounds.height)
     }
 
     override func keyDown(with event: NSEvent) {
