@@ -10,6 +10,28 @@ private func zoom(start: Double, end: Double) -> ZoomSegment {
 private let original = EditorState(selection: TrimSelection(duration: 10, frameRate: .thirty, trim: nil), zooms: [])
 
 @MainActor struct EditorDocumentTests {
+    @Test func cameraChangesUndoAndRedo() {
+        let document = EditorDocument(original)
+        let layout = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.3, y: 0.3), height: 0.3), shape: .roundedSquare, border: false)
+        document.apply { $0.camera = layout }
+        document.apply { $0.mirrorCamera = true }
+
+        document.undo()
+        #expect(document.state.camera == layout && !document.state.mirrorCamera)
+        document.undo()
+        #expect(document.state == original)
+        document.redo()
+        #expect(document.state.camera == layout)
+    }
+
+    @Test func aCameraPlacementIsNormalizedToTheOutput() {
+        let output = PixelSize(width: 3024, height: 1964)
+        let document = EditorDocument(original, cameraOutput: output, pixelsPerPoint: 2)
+        document.apply { $0.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.5, y: 0.5), height: 0.9), shape: .circle, border: true) }
+
+        #expect(document.state.camera?.placement?.height == CameraLayout.heightRange(shape: .circle, output: output, pixelsPerPoint: 2).upperBound)
+    }
+
     @Test func undoAndRedoWalkTheHistory() {
         let document = EditorDocument(original)
         let added = zoom(start: 2, end: 4)

@@ -15,8 +15,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
     private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 2) + Glass.dockSpacing
         + Glass.toolbarHeight + Glass.chromeMargin
-    // Measured on macOS 27: dock 353 pt + 2×16 margins fits 480 wide; 320 tall leaves the preview 108 pt beside 180 pt of chrome.
-    static let minimumContentSize = CGSize(width: 480, height: 320)
+    // Dock 353 pt (measured on macOS 27) plus the 40 pt camera group and 2×16 margins fits 480 wide; 400 tall fits the camera
+    // inspector (estimated 150 pt, checked by theMinimumWindowFitsEitherInspector) above 180 pt of chrome.
+    static let minimumContentSize = CGSize(width: 480, height: 400)
     private static let drawerReveal: TimeInterval = 0.2
     private static let drawerEase = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
     private static let addedZoomLength = 3.0
@@ -31,6 +32,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     let timeline = TimelineView()
     let zoomLane = ZoomLaneView()
     let inspector: ZoomInspector
+    let cameraInspector = CameraInspector()
+    let interaction = PreviewInteractionView()
     let renderer: StudioFrameRenderer
     let timelinePanel: TimelinePanel
     let filmstrip: Filmstrip
@@ -39,6 +42,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
 
     private var project: RecordingProject
     private(set) var selectedZooms: Set<UUID> = []
+    private(set) var isCameraSelected = false
+    private let cameraOutput: PixelSize
+    private let pixelsPerPoint: Double
     private let player: AVPlayer
     private let outputAspect: CGFloat
     private let playerView = AVPlayerView()
@@ -48,6 +54,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private(set) var previewTrailing: NSLayoutConstraint!
     private var inspectorLeading: NSLayoutConstraint!
     private var inspectorBottom: NSLayoutConstraint!
+    private var cameraInspectorBottom: NSLayoutConstraint!
     private let onSave: (RecordingProject) -> Bool
     private let onClose: () -> Void
     private(set) var playhead: Double
@@ -73,7 +80,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         let output = try await ProjectComposition.outputSize(project: project, folder: folder)
         let area = previewArea(for: output, scale: screen.backingScaleFactor, visible: screen.visibleFrame)
         let previewSize = compositionSize(for: output, scale: screen.backingScaleFactor, visible: screen.visibleFrame)
-        let composition = try await ProjectComposition.makeUntrimmed(project: project, folder: folder, previewSize: previewSize)
+        let composition = try await ProjectComposition.makeUntrimmed(
+            project: project, folder: folder, previewSize: previewSize, includeCameraWhenHidden: true
+        )
         return RecordingEditor(
             project: project, composition: composition, contentSize: contentSize(forPreview: area), onSave: onSave, onClose: onClose
         )
@@ -106,10 +115,19 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         self.project = project
         self.onSave = onSave
         self.onClose = onClose
-        document = EditorDocument(EditorState(
-            selection: TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim),
-            zooms: project.zooms
-        ))
+        cameraOutput = composition.fullOutputSize
+        pixelsPerPoint = composition.pixelsPerPoint
+        document = EditorDocument(
+            EditorState(
+                selection: TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim),
+                zooms: project.zooms,
+                camera: project.camera,
+                showCamera: project.overlays.camera,
+                mirrorCamera: project.overlays.cameraMirrored
+            ),
+            cameraOutput: composition.fullOutputSize,
+            pixelsPerPoint: composition.pixelsPerPoint
+        )
         playhead = document.state.selection.range.lowerBound
 
         let item = AVPlayerItem(asset: composition.asset)
@@ -153,7 +171,26 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         inspector.onGestureBegan = { [weak self] in self?.document.beginGesture() }
         inspector.onGestureEnded = { [weak self] in self?.document.endGesture() }
         zoomLane.onAdd = { [weak self] in self?.addZoom(at: $0) }
-        playerView.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(previewClickGesture(_:))))
+        transport.onCamera = { [weak self] in self?.selectCamera() }
+        transport.update(hasCamera: renderer.hasCamera)
+        cameraInspector.isHidden = true
+        cameraInspector.onShow = { [weak self] show in self?.document.apply { $0.showCamera = show } }
+        cameraInspector.onShape = { [weak self] shape in self?.changeCamera { $0.shape = shape } }
+        cameraInspector.onSize = { [weak self] height in self?.resizeCamera(to: height) }
+        cameraInspector.onBorder = { [weak self] border in self?.changeCamera { $0.border = border } }
+        cameraInspector.onMirror = { [weak self] mirror in self?.document.apply { $0.mirrorCamera = mirror } }
+        cameraInspector.onUseRecordedPosition = { [weak self] in self?.changeCamera { $0.placement = nil } }
+        cameraInspector.onGestureBegan = { [weak self] in self?.document.beginGesture() }
+        cameraInspector.onGestureEnded = { [weak self] in self?.document.endGesture() }
+        interaction.cameraFrame = { [weak self] in self?.shownCameraFrame() }
+        interaction.snapInset = { [weak self] in self?.snapInset() ?? 0 }
+        interaction.onCameraPressed = { [weak self] in self?.cameraPressed() }
+        interaction.onCameraReleased = { [weak self] in self?.showInspector(.camera) }
+        interaction.onCameraChange = { [weak self] rect in self?.placeCamera(in: rect) }
+        interaction.onGestureBegan = { [weak self] in self?.document.beginGesture() }
+        interaction.onGestureEnded = { [weak self] in self?.document.endGesture() }
+        interaction.onClick = { [weak self] point in self?.previewClickedOutsideTheCamera(at: point) }
+        interaction.onDelete = { [weak self] in self?.hideCamera() }
         document.onChange = { [weak self] in self?.documentChanged() }
         transport.onPlayPause = { [weak self] in self?.togglePlayback() }
         transport.onSave = { [weak self] in self?.save() }
@@ -188,7 +225,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         capsule.translatesAutoresizingMaskIntoConstraints = false
         captionHost.addSubview(capsule)
         captionHost.isHidden = true
-        for view in [playerView, timelinePanel, transport, inspector, captionHost] as [NSView] {
+        for view in [playerView, interaction, timelinePanel, transport, inspector, cameraInspector, captionHost] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -204,7 +241,14 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         previewTrailing = previewArea.trailingAnchor.constraint(equalTo: content.trailingAnchor)
         inspectorLeading = inspector.leadingAnchor.constraint(equalTo: content.trailingAnchor, constant: Glass.chromeMargin)
         inspectorBottom = inspector.bottomAnchor.constraint(lessThanOrEqualTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin)
+        cameraInspectorBottom = cameraInspector.bottomAnchor.constraint(lessThanOrEqualTo: timelinePanel.topAnchor, constant: -Glass.chromeMargin)
         NSLayoutConstraint.activate([
+            cameraInspector.leadingAnchor.constraint(equalTo: inspector.leadingAnchor),
+            cameraInspector.topAnchor.constraint(equalTo: inspector.topAnchor),
+            interaction.leadingAnchor.constraint(equalTo: playerView.leadingAnchor),
+            interaction.trailingAnchor.constraint(equalTo: playerView.trailingAnchor),
+            interaction.topAnchor.constraint(equalTo: playerView.topAnchor),
+            interaction.bottomAnchor.constraint(equalTo: playerView.bottomAnchor),
             inspectorLeading,
             inspector.topAnchor.constraint(equalTo: belowTitlebar.topAnchor),
             capsule.leadingAnchor.constraint(equalTo: captionHost.leadingAnchor),
@@ -251,6 +295,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         player.pause()
         project.trim = selection.projectTrim
         project.zooms = zooms
+        project.camera = document.state.camera
+        project.overlays.camera = document.state.showCamera
+        project.overlays.cameraMirrored = document.state.mirrorCamera
         refresh()
         guard onSave(project) else { return }
         document.markSaved()
@@ -373,8 +420,10 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         let changed = ids != selectedZooms
         selectedZooms = ids
         zoomLane.selection = ids
+        if !ids.isEmpty { setCameraSelected(false) }
         inspector.show(selectedZoomList)
-        setInspector(open: !ids.isEmpty)
+        let kind: InspectorKind? = if !ids.isEmpty { .zoom } else if isCameraSelected { .camera } else { nil }
+        showInspector(kind)
         if !ids.isEmpty { window.makeFirstResponder(zoomLane) }
         guard seeking, changed, let first = selectedZoomList.first else { return }
         pauseAndSeek(to: selection.clampPlayhead(min(first.start + ZoomTuning.standard.transition, first.end)))
@@ -384,10 +433,22 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         zooms.filter { selectedZooms.contains($0.id) }
     }
 
+    enum InspectorKind {
+        case zoom, camera
+    }
+
+    func showInspector(_ kind: InspectorKind?) {
+        inspector.isHidden = kind == .camera
+        cameraInspector.isHidden = kind != .camera
+        if kind == .camera { updateCameraInspector() }
+        setInspector(open: kind != nil)
+    }
+
     private func setInspector(open: Bool) {
         let preview: CGFloat = open ? -(ZoomInspector.width + Glass.chromeMargin) : 0
         let inspectorEdge: CGFloat = open ? preview : Glass.chromeMargin
-        inspectorBottom.isActive = open
+        inspectorBottom.isActive = open && !inspector.isHidden
+        cameraInspectorBottom.isActive = open && !cameraInspector.isHidden
         guard previewTrailing.constant != preview else { return }
         guard window.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             previewTrailing.constant = preview
@@ -439,8 +500,79 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         }
     }
 
-    @objc private func previewClickGesture(_ recognizer: NSClickGestureRecognizer) {
-        previewClicked(at: recognizer.location(in: playerView))
+    func selectCamera(openInspector: Bool = true) {
+        guard renderer.hasCamera else { return }
+        if !selectedZooms.isEmpty {
+            selectedZooms = []
+            zoomLane.selection = []
+        }
+        setCameraSelected(true)
+        if openInspector { showInspector(.camera) }
+        window.makeFirstResponder(interaction)
+    }
+
+    private func deselectCamera() {
+        guard isCameraSelected else { return }
+        setCameraSelected(false)
+        if selectedZooms.isEmpty { showInspector(nil) }
+    }
+
+    private func setCameraSelected(_ selected: Bool) {
+        isCameraSelected = selected
+        interaction.isCameraSelected = selected
+    }
+
+    private func cameraPressed() {
+        if isPlaying { pauseAndSeek(to: selection.clampPlayhead(playerTime)) }
+        selectCamera(openInspector: false)
+    }
+
+    private func previewClickedOutsideTheCamera(at point: CGPoint) {
+        if selectedZooms.count == 1 { return previewClicked(at: point) }
+        deselectCamera()
+    }
+
+    private func shownCameraFrame() -> CGRect? {
+        document.state.showCamera ? renderer.cameraFrame(at: playhead) : nil
+    }
+
+    private func snapInset() -> CGFloat {
+        guard cameraOutput.width > 0 else { return 0 }
+        return CameraBubbleGeometry.inset * CGFloat(pixelsPerPoint) * interaction.bounds.width / CGFloat(cameraOutput.width)
+    }
+
+    private var cameraLayout: CameraLayout {
+        document.state.camera ?? .recorded
+    }
+
+    private func changeCamera(_ change: @escaping (inout CameraLayout) -> Void) {
+        document.apply { state in
+            var layout = state.camera ?? .recorded
+            change(&layout)
+            state.camera = layout
+        }
+    }
+
+    private func placeCamera(in rect: CGRect) {
+        changeCamera { $0.placement = CameraPlacement(center: CGPoint(x: rect.midX, y: rect.midY), height: Double(rect.height)) }
+    }
+
+    private func resizeCamera(to height: Double) {
+        guard let frame = renderer.cameraFrame(at: playhead) else { return }
+        let center = cameraLayout.placement?.center ?? CGPoint(x: frame.midX, y: frame.midY)
+        changeCamera { $0.placement = CameraPlacement(center: center, height: height) }
+    }
+
+    private func hideCamera() {
+        document.apply { $0.showCamera = false }
+        showCaption("Camera hidden")
+    }
+
+    private func updateCameraInspector() {
+        let layout = cameraLayout
+        let range = CameraLayout.heightRange(shape: layout.shape, output: cameraOutput, pixelsPerPoint: pixelsPerPoint)
+        let height = layout.placement?.height ?? renderer.cameraFrame(at: playhead).map { Double($0.height) } ?? range.lowerBound
+        cameraInspector.show(layout: layout, show: document.state.showCamera, mirrored: document.state.mirrorCamera, height: height, range: range)
     }
 
     func previewClicked(at point: CGPoint) {
@@ -477,6 +609,13 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
             renderer.setZooms(zooms)
             redrawPausedFrame()
         }
+        let camera = CameraState(layout: document.state.camera, show: document.state.showCamera, mirrored: document.state.mirrorCamera)
+        if renderer.camera != camera {
+            renderer.setCamera(camera.layout, show: camera.show, mirrored: camera.mirrored)
+            redrawPausedFrame()
+            window.invalidateCursorRects(for: interaction)
+        }
+        if isCameraSelected { updateCameraInspector() }
         transport.update(canUndo: document.canUndo, canRedo: document.canRedo)
         let ids = Set(zooms.map(\.id))
         if !selectedZooms.isSubset(of: ids) { select(selectedZooms.intersection(ids), seeking: false) }
@@ -522,6 +661,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         timeline.update(duration: selection.duration, range: range, playhead: playhead)
         zoomLane.duration = selection.duration
         zoomLane.zooms = zooms
+        interaction.cameraShape = cameraLayout.shape
+        interaction.showsOutline = !isPlaying
+        interaction.needsDisplay = true
         transport.update(isPlaying: isPlaying, elapsed: playhead - range.lowerBound, total: range.upperBound - range.lowerBound)
     }
 }

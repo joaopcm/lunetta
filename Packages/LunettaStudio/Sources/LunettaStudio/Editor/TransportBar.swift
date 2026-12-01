@@ -10,6 +10,7 @@ final class TransportBar: NSView {
     var onRedo: () -> Void = {}
     var onAutoZoom: () -> Void = {}
     var onAddZoom: () -> Void = {}
+    var onCamera: () -> Void = {}
 
     let playButton = GlassButton()
     let saveButton = GlassButton()
@@ -17,6 +18,7 @@ final class TransportBar: NSView {
     let redoButton = TransportBar.iconButton("arrow.uturn.forward", "Redo")
     let autoZoomButton = TransportBar.iconButton("wand.and.stars", "Auto Zoom")
     let addZoomButton = TransportBar.iconButton("plus.magnifyingglass", "Add Zoom")
+    let cameraButton = TransportBar.iconButton("person.crop.circle", "Camera")
     private let timeLabel = NSTextField(labelWithString: "")
 
     var timeText: String { timeLabel.stringValue }
@@ -40,7 +42,7 @@ final class TransportBar: NSView {
         saveButton.setAccessibilityLabel("Save")
         saveButton.target = self
         saveButton.action = #selector(save)
-        for (button, action) in [(undoButton, #selector(undo)), (redoButton, #selector(redo)), (autoZoomButton, #selector(autoZoom)), (addZoomButton, #selector(addZoom))] {
+        for (button, action) in [(undoButton, #selector(undo)), (redoButton, #selector(redo)), (autoZoomButton, #selector(autoZoom)), (addZoomButton, #selector(addZoom)), (cameraButton, #selector(camera))] {
             button.target = self
             button.action = action
         }
@@ -51,6 +53,7 @@ final class TransportBar: NSView {
             Glass.toolbar([undoButton, redoButton], blending: .withinWindow),
             Glass.toolbar([playButton, timeLabel], blending: .withinWindow),
             Glass.toolbar([autoZoomButton, addZoomButton], blending: .withinWindow),
+            Glass.toolbar([cameraButton], blending: .withinWindow),
             Glass.toolbar([saveButton], tint: .controlAccentColor, blending: .withinWindow),
         ])
         dock.spacing = Glass.dockSpacing
@@ -82,6 +85,11 @@ final class TransportBar: NSView {
         redoButton.isEnabled = canRedo
     }
 
+    func update(hasCamera: Bool) {
+        cameraButton.isEnabled = hasCamera
+        cameraButton.toolTip = hasCamera ? "Camera" : "This recording has no camera"
+    }
+
     private static func iconButton(_ symbol: String, _ label: String) -> GlassButton {
         let button = GlassButton()
         button.title = ""
@@ -104,4 +112,5 @@ final class TransportBar: NSView {
     @objc private func redo() { onRedo() }
     @objc private func autoZoom() { onAutoZoom() }
     @objc private func addZoom() { onAddZoom() }
+    @objc private func camera() { onCamera() }
 }
