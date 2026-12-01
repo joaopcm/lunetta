@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import LunettaCore
+import LunettaUI
 
 /// The camera in a circle over the recorded area. Unless it is shown out of the capture, it isn't capture chrome, so
 /// the screen recording films it like any other window. Its middle moves it and its edge resizes it, both only inside the area; the size carries over to the
@@ -206,6 +207,8 @@ private final class CameraBubbleView: NSView {
     private let disc = CALayer()
     private let preview: AVCaptureVideoPreviewLayer
     private var grab: (gesture: Gesture, pointer: CGPoint, frame: CGRect)?
+    private var pointerVelocity = PointerVelocity()
+    private var glide: (motion: CameraGlide, ticker: FrameTicker, from: CGRect)?
 
     init(frame: CGRect, session: AVCaptureSession, region: CGRect) {
         self.region = region
@@ -308,10 +311,13 @@ private final class CameraBubbleView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        settle()
         guard let window else { return }
         let pointer = NSEvent.mouseLocation
         let started = gesture(at: pointer)
         grab = (started, pointer, window.frame)
+        pointerVelocity = PointerVelocity()
+        pointerVelocity.add(pointer, at: event.timestamp)
         updateCursor()
         if started == .move { press(true) }
     }
@@ -322,6 +328,7 @@ private final class CameraBubbleView: NSView {
         let pointer = NSEvent.mouseLocation
         switch grab.gesture {
         case .move:
+            pointerVelocity.add(pointer, at: event.timestamp)
             let offset = CGPoint(x: pointer.x - grab.pointer.x, y: pointer.y - grab.pointer.y)
             window.setFrameOrigin(CameraBubbleGeometry.dragged(grab.frame, by: offset, within: region).origin)
         case .resize:
@@ -335,7 +342,39 @@ private final class CameraBubbleView: NSView {
         self.grab = nil
         if grab.gesture == .move { press(false) }
         updateCursor()
-        if let window, window.frame != grab.frame { onChange?(window.frame, window.frame.size != grab.frame.size) }
+        if grab.gesture == .move, startGlide(from: grab.frame, releasedAt: event.timestamp) { return }
+        report(from: grab.frame)
+    }
+
+    private func startGlide(from start: CGRect, releasedAt time: TimeInterval) -> Bool {
+        guard let window, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let motion = CameraGlide(frame: window.frame, velocity: pointerVelocity.velocity(releasedAt: time), within: region)
+        else { return false }
+        let ticker = FrameTicker(on: self) { [weak self] seconds in self?.advanceGlide(by: seconds) ?? false }
+        glide = (motion, ticker, start)
+        return true
+    }
+
+    private func advanceGlide(by seconds: Double) -> Bool {
+        guard var motion = glide?.motion, let window else { return false }
+        motion.advance(by: seconds)
+        glide?.motion = motion
+        window.setFrameOrigin(motion.frame.origin)
+        onStep?(window.frame)
+        if motion.isResting { settle() }
+        return !motion.isResting
+    }
+
+    /// Ends a glide where it got to, so a press that catches the bubble mid-glide holds it there.
+    private func settle() {
+        guard let glide else { return }
+        self.glide = nil
+        glide.ticker.stop()
+        report(from: glide.from)
+    }
+
+    private func report(from start: CGRect) {
+        if let window, window.frame != start { onChange?(window.frame, window.frame.size != start.size) }
     }
 
     /// Implicit, so a quick click that lets go mid-press turns back from wherever the scale got to.
