@@ -1,3 +1,4 @@
+import AppKit
 import CoreImage
 import Foundation
 import ImageIO
@@ -700,20 +701,95 @@ private let fastMove: [CaptureEvent] = [
     #expect(rawInside.blackPixels == 0, "the raw pointer is inside, the smoothed one hasn't crossed the edge yet")
 }
 
-@Test func sizeRangeUsesLeastSharpImage() throws {
-    let mixed = try cursorImages([("arrow.png", 16, 144), ("hand.png", 8, 72)])
-    let both: [CaptureEvent] = [
-        .pointer(t: 0, x: 300, y: 250),
-        .cursor(t: 0, image: "arrow.png", hotspotX: 1, hotspotY: 1),
-        .cursor(t: 1, image: "hand.png", hotspotX: 1, hotspotY: 1),
-    ]
-    #expect(try renderer(project(), events: [both], cursors: mixed).cursorSizeRange(pixelsPerPoint: 2) == 1...1)
+private let installedCursors = !SystemCursor.installed.isEmpty
+private let retinaSize = PixelSize(width: 800, height: 600)
 
-    let sharp = try cursorImages([("arrow.png", 16, 144)])
-    #expect(try renderer(project(), events: [arrowAt300x250], cursors: sharp).cursorSizeRange(pixelsPerPoint: 1) == 1...2)
+private func pointingHand() throws -> (folder: URL, hotspot: CGPoint) {
+    let largest = try #require(NSCursor.pointingHand.image.representations.compactMap { $0 as? NSBitmapImageRep }.max { $0.pixelsWide < $1.pixelsWide })
+    let pixels = try #require(largest.cgImage)
+    let dpi = 72 * Double(pixels.width) / NSCursor.pointingHand.image.size.width
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cursors-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let destination = try #require(CGImageDestinationCreateWithURL(folder.appendingPathComponent("hand.png") as CFURL, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, pixels, [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
+    #expect(CGImageDestinationFinalize(destination))
+    return (folder, NSCursor.pointingHand.hotSpot)
+}
 
-    let tenTimes = try cursorImages([("arrow.png", 80, 720)])
-    #expect(try renderer(project(), events: [arrowAt300x250], cursors: tenTimes).cursorSizeRange(pixelsPerPoint: 2) == 1...CursorStyle.sizeLimit)
+private func handAt300x250(_ hotspot: CGPoint) -> [CaptureEvent] {
+    [.pointer(t: 0, x: 300, y: 250), .cursor(t: 0, image: "hand.png", hotspotX: hotspot.x, hotspotY: hotspot.y)]
+}
+
+private func handRenderer(_ style: CursorStyle, systemCursors: [SystemCursor], zooms: [ZoomSegment] = []) throws -> StudioFrameRenderer {
+    let hand = try pointingHand()
+    var project = styled(style)
+    project.zooms = zooms
+    return StudioFrameRenderer(
+        project: project,
+        logs: [CaptureEventLog(handAt300x250(hand.hotspot))],
+        cursors: CursorImageLibrary(folder: hand.folder, systemCursors: systemCursors),
+        sourceSize: retinaSize,
+        outputSize: retinaSize,
+        untrimmed: ProjectTimeline(project: project, partDurations: [60])
+    )
+}
+
+/// Neighbouring pixels whose red differs by more than 160. Doubling with linear sampling halves every step, so a 2×
+/// bitmap drawn at 4 px/pt never has one; a sharp black-on-white outline does.
+private func steepSteps(_ frame: Rendered) -> Int {
+    let width = Int(frame.window.width)
+    let height = Int(frame.window.height)
+    var steep = 0
+    for row in 0..<height {
+        for column in 0..<width {
+            let here = Int(frame.bytes[(row * width + column) * 4])
+            if column + 1 < width, abs(here - Int(frame.bytes[(row * width + column + 1) * 4])) > 160 { steep += 1 }
+            if row + 1 < height, abs(here - Int(frame.bytes[((row + 1) * width + column) * 4])) > 160 { steep += 1 }
+        }
+    }
+    return steep
+}
+
+@Test(.enabled(if: installedCursors, "this Mac has no vector cursors to match"))
+func aStoredSystemCursorMatchesMacOSsVectorDrawing() throws {
+    let hand = try pointingHand()
+    let source = try #require(CGImageSourceCreateWithURL(hand.folder.appendingPathComponent("hand.png") as CFURL, nil))
+    let stored = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    let pixelsPerPoint = Double(stored.width) / NSCursor.pointingHand.image.size.width
+    let match = try #require(SystemCursor.matching(stored, pixelsPerPoint: pixelsPerPoint, hotspot: hand.hotspot, among: SystemCursor.installed))
+    #expect(match.hotspot == hand.hotspot)
+    #expect(match.size == NSCursor.pointingHand.image.size)
+}
+
+@Test func anImageNoSystemCursorDrawsHasNoVectorDrawing() throws {
+    let folder = try cursorImages([("square.png", 64, 144)])
+    let source = try #require(CGImageSourceCreateWithURL(folder.appendingPathComponent("square.png") as CFURL, nil))
+    let stored = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(SystemCursor.matching(stored, pixelsPerPoint: 2, hotspot: CGPoint(x: 12, y: 8), among: SystemCursor.installed) == nil)
+}
+
+@Test(.enabled(if: installedCursors, "this Mac has no vector cursors to match"))
+func anEnlargedSystemCursorIsDrawnSharp() throws {
+    let sharp = try handRenderer(style(size: 2), systemCursors: SystemCursor.installed)
+    let upscaled = try handRenderer(style(size: 2), systemCursors: [])
+    // A 32 pt hand at 2 × 2 px/pt is 128 px wide; the (12, 8) pt hotspot sits on the pointer at (400, 300).
+    let window = CGRect(x: 352, y: 204, width: 128, height: 128)
+    let sharpFrame = Rendered(sharp.frame(screen: gray(retinaSize), camera: nil, part: 0, hostTime: 1), window: window)
+    let upscaledFrame = Rendered(upscaled.frame(screen: gray(retinaSize), camera: nil, part: 0, hostTime: 1), window: window)
+    #expect(steepSteps(upscaledFrame) == 0)
+    #expect(steepSteps(sharpFrame) > 100, "measured 214 on macOS 27")
+}
+
+@Test(.enabled(if: installedCursors, "this Mac has no vector cursors to match"))
+func sizeOneDrawsTheStoredImageEvenWhenZoomed() throws {
+    let zoomed = [zoom(level: 2, spot: CGPoint(x: 0.5, y: 0.5))]
+    let matched = try handRenderer(style(size: 1), systemCursors: SystemCursor.installed, zooms: zoomed)
+    let stored = try handRenderer(style(size: 1), systemCursors: [], zooms: zoomed)
+    for t in [0.5, 1, 5] {
+        let a = render(matched.frame(screen: gray(retinaSize), camera: nil, part: 0, hostTime: t), size: retinaSize)
+        let b = render(stored.frame(screen: gray(retinaSize), camera: nil, part: 0, hostTime: t), size: retinaSize)
+        #expect(a.bytes == b.bytes, "frame at \(t)")
+    }
 }
 
 @Test func hasCursorOnlyWhenALogHasACursorImage() throws {

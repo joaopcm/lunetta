@@ -7,7 +7,6 @@ final class CursorInspector: NSView {
     private static let cornerRadius: CGFloat = 16
     private static let labelWidth: CGFloat = 76
     private static let effects: [(label: String, effect: CursorClickEffect)] = [("None", .none), ("Pulse", .pulse), ("Shrink", .shrink)]
-    static let cantGrowToolTip = "This recording's cursor can't get bigger without blurring"
 
     var onShow: (Bool) -> Void = { _ in }
     var onSize: (Double) -> Void = { _ in }
@@ -32,6 +31,8 @@ final class CursorInspector: NSView {
             effectControl.setLabel(effect.label, forSegment: index)
         }
         effectControl.setAccessibilityLabel("Click effect")
+        sizeSlider.minValue = 1
+        sizeSlider.maxValue = CursorStyle.sizeLimit
         smoothnessSlider.minValue = 0
         smoothnessSlider.maxValue = 1
         for (slider, label) in [(sizeSlider, "Cursor size"), (smoothnessSlider, "Cursor smoothness")] {
@@ -82,13 +83,8 @@ final class CursorInspector: NSView {
         fatalError("CursorInspector is built in code")
     }
 
-    func show(_ style: CursorStyle, sizeRange: ClosedRange<Double>) {
+    func show(_ style: CursorStyle) {
         showCheckbox.state = style.visible ? .on : .off
-        sizeSlider.minValue = sizeRange.lowerBound
-        sizeSlider.maxValue = sizeRange.upperBound
-        let canGrow = sizeRange.lowerBound < sizeRange.upperBound
-        sizeSlider.isEnabled = canGrow
-        sizeSlider.toolTip = canGrow ? nil : Self.cantGrowToolTip
         if !sizeSlider.isTracking { sizeSlider.doubleValue = style.size }
         if !smoothnessSlider.isTracking { smoothnessSlider.doubleValue = style.smoothing }
         idleCheckbox.state = style.hidesWhenIdle ? .on : .off

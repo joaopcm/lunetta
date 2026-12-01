@@ -118,14 +118,6 @@ public final class StudioFrameRenderer: Sendable {
         logs.contains { !$0.cursorImageNames.isEmpty }
     }
 
-    /// Sizes that never upscale a cursor image past its own pixels at the export's `pixelsPerPoint`: the least sharp
-    /// image the recording uses decides, capped at `CursorStyle.sizeLimit`.
-    public func cursorSizeRange(pixelsPerPoint: Double) -> ClosedRange<Double> {
-        let names = logs.reduce(into: Set<String>()) { $0.formUnion($1.cursorImageNames) }
-        guard pixelsPerPoint > 0, let least = names.compactMap({ cursors.pixelsPerPoint(named: $0) }).min() else { return 1...1 }
-        return 1...max(1, min(CursorStyle.sizeLimit, least / pixelsPerPoint))
-    }
-
     public var zooms: [ZoomSegment] {
         zoomState.withLock { $0.zooms }
     }
@@ -366,8 +358,12 @@ public final class StudioFrameRenderer: Sendable {
     private func cursorImage(part: Int, at t: Double, on canvas: Canvas, setup: CursorRendering) -> CIImage? {
         let log = logs[part]
         let style = setup.style
+        // Size 1 keeps the points image so untouched recordings render byte for byte as before. Core Image doesn't fold
+        // its 1/density scale into the placement, so it passes through 1 px/pt; enlarged cursors skip that step.
         guard style.visible, log.cursorVisible(at: t), let pointer = setup.paths[part].pointer(at: t), let shape = log.cursor(at: t),
-              let image = cursors.image(named: shape.image)
+              let bitmap = style.size > 1
+              ? cursors.bitmap(named: shape.image, hotspot: shape.hotspot, pixelsPerPoint: canvas.length(1) * style.size)
+              : cursors.image(named: shape.image).map({ CursorBitmap(image: $0, pixelsPerPoint: 1) })
         else {
             return nil
         }
@@ -378,9 +374,10 @@ public final class StudioFrameRenderer: Sendable {
         let scale = canvas.length(1) * style.size * shrink
         let tip = canvas.point(pointer)
         let top = tip.y + shape.hotspot.y * scale
-        let placed = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(
+        let stretch = scale / bitmap.pixelsPerPoint
+        let placed = bitmap.image.transformed(by: CGAffineTransform(scaleX: stretch, y: stretch).concatenating(CGAffineTransform(
             translationX: tip.x - shape.hotspot.x * scale,
-            y: top - image.extent.height * scale
+            y: top - bitmap.image.extent.height * stretch
         )))
         guard opacity < 1 else { return placed }
         let fade = CIFilter.colorMatrix()
