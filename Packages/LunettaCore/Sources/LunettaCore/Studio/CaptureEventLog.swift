@@ -11,10 +11,11 @@ public enum CaptureEvent: Codable, Equatable, Sendable {
     case bubble(t: Double, frame: CGRect)
     case window(t: Double, frame: CGRect)
     case cursorVisible(t: Double, visible: Bool)
+    case release(t: Double)
 
     var time: Double {
         switch self {
-        case .pointer(let t, _, _), .cursor(let t, _, _, _), .click(let t, _, _), .key(let t, _), .bubble(let t, _), .window(let t, _), .cursorVisible(let t, _):
+        case .pointer(let t, _, _), .cursor(let t, _, _, _), .click(let t, _, _), .key(let t, _), .bubble(let t, _), .window(let t, _), .cursorVisible(let t, _), .release(let t):
             t
         }
     }
@@ -43,6 +44,7 @@ public struct CaptureEventLog: Equatable, Sendable {
     private var bubbles: [Timed<CGRect>] = []
     private var windows: [Timed<CGRect>] = []
     private var visibility: [Timed<Bool>] = []
+    private var releases: [Double] = []
 
     public init(_ events: [CaptureEvent]) {
         for event in events {
@@ -54,6 +56,7 @@ public struct CaptureEventLog: Equatable, Sendable {
             case .bubble(let t, let frame): bubbles.append(Timed(t: t, value: frame))
             case .window(let t, let frame): windows.append(Timed(t: t, value: frame))
             case .cursorVisible(let t, let visible): visibility.append(Timed(t: t, value: visible))
+            case .release(let t): releases.append(t)
             }
         }
         pointers = Self.sorted(pointers)
@@ -63,6 +66,7 @@ public struct CaptureEventLog: Equatable, Sendable {
         bubbles = Self.sorted(bubbles)
         windows = Self.sorted(windows)
         visibility = Self.sorted(visibility)
+        releases.sort()
     }
 
     public static func read(jsonLines: Data) -> CaptureEventLog {
@@ -105,6 +109,22 @@ public struct CaptureEventLog: Equatable, Sendable {
             .map { (t: $0.t, point: $0.value) }
     }
 
+    public var hasReleases: Bool {
+        !releases.isEmpty
+    }
+
+    public func releases(in range: ClosedRange<Double>) -> [Double] {
+        releases.filter { range.contains($0) }
+    }
+
+    public func buttonHeld(at t: Double) -> Bool {
+        guard let click = Self.lastIndex(in: clickList, atOrBefore: t).map({ clickList[$0].t }) else { return false }
+        guard let release = Self.lastIndex(count: releases.count, atOrBefore: t, time: { releases[$0] }).map({ releases[$0] }) else {
+            return !releases.isEmpty
+        }
+        return release < click
+    }
+
     public func keyTimes(in range: ClosedRange<Double>) -> [Double] {
         keys.map(\.t).filter { range.contains($0) }
     }
@@ -141,11 +161,15 @@ public struct CaptureEventLog: Equatable, Sendable {
     }
 
     private static func lastIndex<Value>(in list: [Timed<Value>], atOrBefore t: Double) -> Int? {
+        lastIndex(count: list.count, atOrBefore: t, time: { list[$0].t })
+    }
+
+    private static func lastIndex(count: Int, atOrBefore t: Double, time: (Int) -> Double) -> Int? {
         var low = 0
-        var high = list.count
+        var high = count
         while low < high {
             let mid = (low + high) / 2
-            if list[mid].t <= t { low = mid + 1 } else { high = mid }
+            if time(mid) <= t { low = mid + 1 } else { high = mid }
         }
         return low == 0 ? nil : low - 1
     }
