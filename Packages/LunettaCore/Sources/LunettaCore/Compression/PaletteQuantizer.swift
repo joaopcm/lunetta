@@ -11,13 +11,24 @@ public enum PaletteQuantizer {
     /// An indexed PNG's palette holds at most 256 entries (PNG spec, 11.2.3 PLTE).
     public static let maxColors = 256
 
-    /// `rgba` is straight RGBA, 4 bytes per pixel, row after row. A capture of `maxColors` colors or fewer keeps every
+    /// `rgba` is straight RGBA, 4 bytes per pixel, row after row. A capture of `colors` colors or fewer keeps every
     /// pixel exactly. Past that, median cut groups the colors, always splitting the group that strays furthest from its
     /// mean, and each group's pixel-weighted mean becomes its palette entry.
-    public static func quantize(rgba: [UInt8], width: Int, height: Int) -> PalettedImage {
-        precondition(rgba.count == width * height * 4, "\(width) × \(height) RGBA needs \(width * height * 4) bytes, got \(rgba.count)")
-        let pixels = packed(rgba)
-        let groups = group(histogram(of: pixels))
+    public static func quantize(rgba: [UInt8], width: Int, height: Int, colors: Int = maxColors) -> PalettedImage {
+        precondition((1...maxColors).contains(colors), "a palette holds 1 to \(maxColors) colors, asked for \(colors)")
+        let pixels = packed(rgba, width: width, height: height)
+        return paletted(pixels, groups: group(histogram(of: pixels), into: colors), width: width, height: height)
+    }
+
+    /// nil when the capture has more than `maxColors` colors, so no palette holds it without changing a pixel.
+    public static func exactly(rgba: [UInt8], width: Int, height: Int) -> PalettedImage? {
+        let pixels = packed(rgba, width: width, height: height)
+        let colors = histogram(of: pixels)
+        guard colors.count <= maxColors else { return nil }
+        return paletted(pixels, groups: group(colors, into: maxColors), width: width, height: height)
+    }
+
+    private static func paletted(_ pixels: [UInt32], groups: [ArraySlice<ColorCount>], width: Int, height: Int) -> PalettedImage {
         var palette: [UInt32] = []
         var entry: [UInt32: UInt8] = [:]
         for (index, members) in groups.enumerated() {
@@ -44,8 +55,9 @@ public enum PaletteQuantizer {
     }
 
     /// Fully transparent pixels collapse into one entry: the color under alpha 0 never shows.
-    private static func packed(_ rgba: [UInt8]) -> [UInt32] {
-        (0..<rgba.count / 4).map { pixel in
+    private static func packed(_ rgba: [UInt8], width: Int, height: Int) -> [UInt32] {
+        precondition(rgba.count == width * height * 4, "\(width) × \(height) RGBA needs \(width * height * 4) bytes, got \(rgba.count)")
+        return (0..<rgba.count / 4).map { pixel in
             let offset = pixel * 4
             guard rgba[offset + 3] > 0 else { return 0 }
             return UInt32(rgba[offset]) << 24 | UInt32(rgba[offset + 1]) << 16 | UInt32(rgba[offset + 2]) << 8 | UInt32(rgba[offset + 3])
@@ -66,11 +78,11 @@ public enum PaletteQuantizer {
         return counts.map { ColorCount(color: $0.key, count: $0.value) }.sorted { $0.color < $1.color }
     }
 
-    private static func group(_ colors: [ColorCount]) -> [ArraySlice<ColorCount>] {
-        guard colors.count > maxColors else { return colors.indices.map { colors[$0...$0] } }
+    private static func group(_ colors: [ColorCount], into count: Int) -> [ArraySlice<ColorCount>] {
+        guard colors.count > count else { return colors.indices.map { colors[$0...$0] } }
         var colors = colors
         var boxes = [Box(colors[...])]
-        while boxes.count < maxColors {
+        while boxes.count < count {
             let widest = boxes.indices.max { boxes[$0].error < boxes[$1].error }!
             guard boxes[widest].error > 0 else { break }
             let box = boxes[widest]

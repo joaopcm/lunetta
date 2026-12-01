@@ -48,6 +48,29 @@ private func channelError(_ a: UInt32, _ b: UInt32) -> Int {
     #expect(Double(errors.reduce(0, +)) / Double(side * side) <= 6) // measured 5.07
 }
 
+/// The same 4097 colors as above, in 64 entries: 8 × 8 patches of 4-level steps.
+@Test func aSmallerPaletteHoldsTheCaptureInThatManyColors() {
+    let side = 64
+    var pixels = [UInt32](repeating: 0xFFFF_FFFF, count: side * side * 4)
+    for y in 0..<side {
+        for x in 0..<side {
+            pixels[y * side * 2 + x] = UInt32(x * 4) << 24 | UInt32(y * 4) << 16 | 0x80 << 8 | 0xFF
+        }
+    }
+    let image = PaletteQuantizer.quantize(rgba: rgba(pixels), width: side * 2, height: side * 2, colors: 64)
+    #expect(image.palette.count == 64)
+    #expect(Set(colors(of: image)).count <= 64)
+}
+
+@Test func anExactPaletteKeepsEveryPixelOrIsNil() {
+    let few: [UInt32] = [0xFFFF_FFFF, 0x1E1E_1EFF, 0x0A84_FFFF, 0xFFFF_FFFF]
+    let image = PaletteQuantizer.exactly(rgba: rgba(few), width: 2, height: 2)
+    #expect(image.map(colors(of:)) == few)
+
+    let many: [UInt32] = (0..<257).map { UInt32($0) << 8 | 0xFF }
+    #expect(PaletteQuantizer.exactly(rgba: rgba(many), width: 257, height: 1) == nil)
+}
+
 @Test func indexedPNGPicksTheFewestBitsThatHoldThePalette() {
     #expect([1, 2, 3, 4, 5, 16, 17, 256].map(IndexedPNG.bitDepth(forColors:)) == [1, 1, 2, 2, 4, 4, 8, 8])
 }

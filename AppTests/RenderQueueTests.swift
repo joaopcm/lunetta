@@ -74,6 +74,7 @@ private struct Broke: LocalizedError {
     let projects = Projects()
     defer { projects.remove() }
     projects.settings.compressAfterCapture = true
+    projects.settings.compressionLevel = .high
     let project = try projects.make(name: "Recording")
     let store = projects.store
     let watch = Watch()
@@ -86,11 +87,11 @@ private struct Broke: LocalizedError {
             try await Task.sleep(for: .milliseconds(50))
             watch.notePhase()
         },
-        compress: { file in
+        compress: { file, level in
             let renderedFirst = (try? store.load(project.id))?.renderedAt != nil
             await MainActor.run {
                 watch.notePhase()
-                watch.log.append("compress \(file.lastPathComponent), rendered first: \(renderedFirst)")
+                watch.log.append("compress \(file.lastPathComponent) at \(level), rendered first: \(renderedFirst)")
             }
             return compressed
         }
@@ -103,7 +104,7 @@ private struct Broke: LocalizedError {
     watch.notePhase()
 
     #expect(watch.phases == [.queued, .rendering(0.5), .compressing, .done(compressed)])
-    #expect(watch.log == ["compress Recording.mp4, rendered first: true"])
+    #expect(watch.log == ["compress Recording.mp4 at high, rendered first: true"])
     #expect(try store.load(project.id).renderedAt != nil)
     #expect(store.pendingRenders().isEmpty)
 }
@@ -117,7 +118,7 @@ private struct Broke: LocalizedError {
         store: projects.store,
         settings: projects.settings,
         render: { _, _ in },
-        compress: { _ in throw Broke() }
+        compress: { _, _ in throw Broke() }
     )
 
     let job = queue.enqueue(project)
@@ -157,7 +158,7 @@ private struct Broke: LocalizedError {
         store: projects.store,
         settings: projects.settings,
         render: { _, _ in try publish(Data("rendered".utf8), to: file) },
-        compress: { file in
+        compress: { file, _ in
             try publish(Data("tiny".utf8), to: file)
             return compressed
         }

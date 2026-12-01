@@ -521,7 +521,7 @@ private struct Harness {
         copiedBytes: @escaping @MainActor (Data) -> Void = { _ in },
         writePNG: (@Sendable (CGImage, URL) async throws -> Data)? = nil,
         compressOn: Bool = false,
-        compress: @escaping @Sendable (URL) async throws -> CompressionResult? = { _ in nil },
+        compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = { _ in nil },
         onSaved: @escaping @MainActor (URL) -> Void = { _ in },
         onCompression: @escaping @MainActor (PendingCompression?) -> Void = { _ in },
         onRecorded: @escaping @MainActor (RecordingProject, CGImage?) -> Void = { _, _ in },
@@ -822,9 +822,11 @@ func permissionDeniedAlertsBeforeAnyOverlay(mode: CaptureMode) async throws {
 
 private actor CompressionLog {
     private(set) var files: [URL] = []
+    private(set) var levels: [CompressionLevel] = []
 
-    func add(_ file: URL) {
+    func add(_ file: URL, at level: CompressionLevel = .medium) {
         files.append(file)
+        levels.append(level)
     }
 }
 
@@ -837,7 +839,7 @@ private struct CompressionBroke: LocalizedError {
     var handed: [PendingCompression?] = []
     let harness = try Harness(
         selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)),
-        compress: { file in
+        compress: { file, _ in
             await log.add(file)
             return nil
         },
@@ -855,7 +857,7 @@ private struct CompressionBroke: LocalizedError {
     let harness = try Harness(
         selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)),
         compressOn: true,
-        compress: { file in
+        compress: { file, _ in
             await log.add(file)
             return result
         },
@@ -869,6 +871,25 @@ private struct CompressionBroke: LocalizedError {
     #expect(await log.files.map(\.lastPathComponent) == [saved])
 }
 
+@MainActor @Test func compressionRunsAtTheLevelPickedInSettings() async throws {
+    let log = CompressionLog()
+    var handed: [PendingCompression?] = []
+    let harness = try Harness(
+        selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)),
+        compressOn: true,
+        compress: { file, level in
+            await log.add(file, at: level)
+            return nil
+        },
+        onCompression: { handed.append($0) }
+    )
+    harness.settings.compressionLevel = .low
+    await harness.coordinator.run(.area)
+    let compression = try #require(handed.first ?? nil)
+    _ = try await compression.value
+    #expect(await log.levels == [.low])
+}
+
 @MainActor @Test func clipboardGetsTheCompressedFile() async throws {
     var copied: [Data] = []
     let harness = try Harness(
@@ -876,7 +897,7 @@ private struct CompressionBroke: LocalizedError {
         clipboardOn: true,
         copiedBytes: { copied.append($0) },
         compressOn: true,
-        compress: { file in
+        compress: { file, _ in
             try Data("compressed".utf8).write(to: file)
             return CompressionResult(originalBytes: 1000, compressedBytes: 10)
         }
@@ -886,7 +907,7 @@ private struct CompressionBroke: LocalizedError {
 }
 
 @MainActor @Test func clipboardGetsTheCaptureAsSavedWhenCompressionFailsOrGivesUp() async throws {
-    let outcomes: [@Sendable (URL) async throws -> CompressionResult?] = [{ _ in throw CompressionBroke() }, { _ in nil }]
+    let outcomes: [@Sendable (URL, CompressionLevel) async throws -> CompressionResult?] = [{ _, _ in throw CompressionBroke() }, { _, _ in nil }]
     for compress in outcomes {
         var copied: [Data] = []
         let harness = try Harness(
@@ -913,7 +934,7 @@ private struct CompressionBroke: LocalizedError {
         clipboardOn: true,
         copiedBytes: { copied.append($0) },
         compressOn: true,
-        compress: { _ in
+        compress: { _, _ in
             await compressing.open()
             await release.wait()
             return nil
@@ -1119,7 +1140,7 @@ private func name(_ event: RecordingEvent) -> String {
         recorder: recorder,
         selection: .area(recordedArea),
         compressOn: true,
-        compress: { file in
+        compress: { file, _ in
             await log.add(file)
             return nil
         },

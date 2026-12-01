@@ -18,6 +18,16 @@ public enum VideoCodec: String, CaseIterable, Codable, Sendable {
     case h264, hevc
 }
 
+/// How hard compression squeezes a capture. Medium is what compression always did.
+public enum CompressionLevel: String, CaseIterable, Sendable {
+    /// Never changes a pixel: a screenshot shrinks only when it fits a palette as is, and a recording stays as recorded.
+    case low
+    /// A screenshot keeps up to 256 colors, and a recording is encoded again at the highest quality in its own codec.
+    case medium
+    /// A screenshot keeps up to 64 colors, and a recording is encoded again to fit inside 1920 × 1080.
+    case high
+}
+
 public enum RecordingFrameRate: Int, CaseIterable, Codable, Sendable {
     case thirty = 30, sixty = 60
 
@@ -66,6 +76,7 @@ public final class LunettaSettings {
         static let uploadAfterCapture = "uploadAfterCapture"
         static let compressAfterCapture = "compressAfterCapture"
         static let compressCopiedMedia = "compressCopiedMedia"
+        static let compressionLevel = "compressionLevel"
         static let pickerPromptExplained = "pickerPromptExplained"
         static let annotationColor = "annotationColor"
     }
@@ -422,6 +433,15 @@ public final class LunettaSettings {
             return store.bool(forKey: Key.compressCopiedMedia) ?? false
         }
         set { withMutation(keyPath: \.compressCopiedMedia) { store.set(newValue, forKey: Key.compressCopiedMedia) } }
+    }
+
+    /// Medium by default: what compression did before it had levels.
+    public var compressionLevel: CompressionLevel {
+        get {
+            access(keyPath: \.compressionLevel)
+            return store.string(forKey: Key.compressionLevel).flatMap(CompressionLevel.init(rawValue:)) ?? .medium
+        }
+        set { withMutation(keyPath: \.compressionLevel) { store.set(newValue.rawValue, forKey: Key.compressionLevel) } }
     }
 
     public var pickerPromptExplained: Bool {

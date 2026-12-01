@@ -6,7 +6,7 @@ import Observation
 import UniformTypeIdentifiers
 
 /// What another app put on the clipboard that compressing can shrink: lossless images and recordings. Photos in JPEG or
-/// HEIC are already compressed, and 256 colors would only band them.
+/// HEIC are already compressed, and a palette would only band them.
 enum CopiedMedia: Equatable, Sendable {
     case png(Data)
     case tiff(Data)
@@ -110,7 +110,7 @@ final class ClipboardCompressor {
     private let settings: LunettaSettings
     private let pasteboard: NSPasteboard
     private let scratch: URL
-    private let compress: @Sendable (URL) async throws -> CompressionResult?
+    private let compress: @Sendable (URL, CompressionLevel) async throws -> CompressionResult?
     private let secondsSinceInput: @MainActor () -> TimeInterval
     private let waitForInput: @MainActor (@escaping @MainActor () -> Void) -> () -> Void
     private let show: @MainActor (URL, PendingCompression) -> Void
@@ -127,7 +127,7 @@ final class ClipboardCompressor {
         settings: LunettaSettings,
         pasteboard: NSPasteboard = .general,
         scratch: URL = FileManager.default.temporaryDirectory.appending(path: "com.joaopcm.lunetta/Copied"),
-        compress: @escaping @Sendable (URL) async throws -> CompressionResult? = CaptureCompressor.compress,
+        compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = CaptureCompressor.compress,
         secondsSinceInput: @escaping @MainActor () -> TimeInterval = ClipboardCompressor.secondsSinceUserInput,
         waitForInput: @escaping @MainActor (@escaping @MainActor () -> Void) -> () -> Void = ClipboardCompressor.nextInput,
         show: @escaping @MainActor (URL, PendingCompression) -> Void,
@@ -235,6 +235,7 @@ final class ClipboardCompressor {
         let scratch = scratch
         let baseName = CaptureNaming.baseName(for: Date(), timeZone: .current)
         let compress = compress
+        let level = settings.compressionLevel
         return Task {
             let staged: StagedCopy
             do {
@@ -246,7 +247,7 @@ final class ClipboardCompressor {
                 return
             }
             let compression: PendingCompression = Task.detached(priority: .userInitiated) {
-                try await staged.compress(with: compress)
+                try await staged.compress { try await compress($0, level) }
             }
             show(staged.url, compression)
             guard case .success(.some) = await compression.result else { return }

@@ -20,21 +20,28 @@ public struct CompressionResult: Sendable, Equatable {
     }
 }
 
-/// Shrinks a saved capture in place. A screenshot becomes an indexed PNG of at most 256 colors; a recording is encoded
-/// again in its own codec, without the real-time deadline it was recorded under. A copy no smaller than the original is
-/// thrown away.
+/// Shrinks a saved capture in place, as hard as `level` says. A screenshot becomes an indexed PNG; a recording is
+/// encoded again in its own codec, without the real-time deadline it was recorded under. A copy no smaller than the
+/// original is thrown away.
 public enum CaptureCompressor {
-    /// nil when the compressed copy came out no smaller, so the original stays.
-    public static func compress(_ url: URL) async throws -> CompressionResult? {
+    /// 64: on 16 real screenshots (6.57 MB as saved), 1.45 MB against 1.99 MB at 256 colors, 0.23 levels off on
+    /// average or less, 1.82 on the one full of photos. 32 colors put that one 2.97 levels off.
+    static let highPaletteColors = 64
+
+    /// nil when the compressed copy came out no smaller, or `level` keeps the capture as it is, so the original stays.
+    public static func compress(_ url: URL, level: CompressionLevel) async throws -> CompressionResult? {
+        let isRecording = UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
+        if isRecording, level == .low { return nil }
         do {
             let files = FileManager.default
             let scratch = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
             defer { try? files.removeItem(at: scratch) }
             let compressed = scratch.appending(path: url.lastPathComponent)
-            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true {
-                try await reencode(url, to: compressed)
+            if isRecording {
+                try await reencode(url, to: compressed, level: level)
             } else {
-                try palettedPNG(of: url).write(to: compressed)
+                guard let png = try palettedPNG(of: url, level: level) else { return nil }
+                try png.write(to: compressed)
             }
             let original = try size(of: url)
             let shrunk = try size(of: compressed)
@@ -48,7 +55,8 @@ public enum CaptureCompressor {
         }
     }
 
-    static func palettedPNG(of url: URL) throws -> Data {
+    /// nil when `level` is low and the screenshot has more colors than a palette holds.
+    static func palettedPNG(of url: URL, level: CompressionLevel) throws -> Data? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
         else { throw CaptureError.compressionFailed(path: url.path, reason: "ImageIO couldn't read the screenshot") }
@@ -56,7 +64,12 @@ public enum CaptureCompressor {
         guard let rgba = straightRGBA(of: image, in: space) else {
             throw CaptureError.compressionFailed(path: url.path, reason: "Core Graphics couldn't draw the \(image.width) × \(image.height) screenshot")
         }
-        let paletted = PaletteQuantizer.quantize(rgba: rgba, width: image.width, height: image.height)
+        let paletted: PalettedImage? = switch level {
+        case .low: PaletteQuantizer.exactly(rgba: rgba, width: image.width, height: image.height)
+        case .medium: PaletteQuantizer.quantize(rgba: rgba, width: image.width, height: image.height)
+        case .high: PaletteQuantizer.quantize(rgba: rgba, width: image.width, height: image.height, colors: highPaletteColors)
+        }
+        guard let paletted else { return nil }
         return try IndexedPNG.encode(paletted, profile: profile) { try ($0 as NSData).compressed(using: .zlib) as Data }
     }
 
@@ -94,24 +107,32 @@ public enum CaptureCompressor {
         return pixels
     }
 
-    private static func reencode(_ url: URL, to destination: URL) async throws {
+    private static func reencode(_ url: URL, to destination: URL, level: CompressionLevel) async throws {
         let asset = AVURLAsset(url: url)
-        let preset = try await exportPreset(for: asset)
+        let preset = try await exportPreset(for: asset, level: level)
         guard let export = AVAssetExportSession(asset: asset, presetName: preset) else {
             throw CaptureError.compressionFailed(path: url.path, reason: "AVFoundation has no \(preset) export for this recording")
         }
         try await export.export(to: destination, as: .mp4)
     }
 
-    /// Same codec out as in: an H.264 recording was picked because it plays everywhere, and HEVC doesn't.
-    static func exportPreset(for asset: AVAsset) async throws -> String {
+    /// Same codec out as in: an H.264 recording was picked because it plays everywhere, and HEVC doesn't. High scales
+    /// down to fit 1920 × 1080, which still shows a 13" MacBook Air's 1512 × 982 pt screen at more than a pixel per point.
+    static func exportPreset(for asset: AVAsset, level: CompressionLevel) async throws -> String {
+        return switch (level, try await isHEVC(asset)) {
+        case (.high, true): AVAssetExportPresetHEVC1920x1080
+        case (.high, false): AVAssetExportPreset1920x1080
+        case (_, true): AVAssetExportPresetHEVCHighestQuality
+        case (_, false): AVAssetExportPresetHighestQuality
+        }
+    }
+
+    private static func isHEVC(_ asset: AVAsset) async throws -> Bool {
         for track in try await asset.loadTracks(withMediaType: .video) {
             let formats = try await track.load(.formatDescriptions)
-            if formats.contains(where: { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_HEVC }) {
-                return AVAssetExportPresetHEVCHighestQuality
-            }
+            if formats.contains(where: { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_HEVC }) { return true }
         }
-        return AVAssetExportPresetHighestQuality
+        return false
     }
 
     private static func size(of url: URL) throws -> Int {

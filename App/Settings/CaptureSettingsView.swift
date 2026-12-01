@@ -40,9 +40,33 @@ struct CaptureSettingsView: View {
                 }
                 .disabled(!settings.windowCaptureWallpaper)
             }
+            Section {
+                Picker(selection: $settings.compressionLevel) {
+                    Text("Low").tag(CompressionLevel.low)
+                    Text("Medium").tag(CompressionLevel.medium)
+                    Text("High").tag(CompressionLevel.high)
+                } label: {
+                    Text("Level")
+                    Text(Self.summary(of: settings.compressionLevel))
+                }
+            } header: {
+                Text("Compression")
+            } footer: {
+                Text("Used when compressing after capture or compressing copied images, both in General.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .frame(width: SettingsLayout.width)
+    }
+
+    static func summary(of level: CompressionLevel) -> String {
+        switch level {
+        case .low: "Never changes what you see. Screenshots shrink only when they have 256 colors or fewer, and recordings stay as recorded."
+        case .medium: "Screenshots keep up to 256 colors, so photos in them can band a little. Recordings are encoded again at the highest quality."
+        case .high: "Screenshots keep up to 64 colors, so photos and gradients band. Recordings are also scaled down to fit 1920 × 1080."
+        }
     }
 }
 

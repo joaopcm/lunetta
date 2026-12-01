@@ -83,7 +83,7 @@ final class RenderQueue {
     private let store: ProjectStore
     private let settings: LunettaSettings
     private let render: (URL, @escaping @Sendable (Double) -> Void) async throws -> Void
-    private let compress: @Sendable (URL) async throws -> CompressionResult?
+    private let compress: @Sendable (URL, CompressionLevel) async throws -> CompressionResult?
     private var waiting: [RenderJob] = []
     private var running: RenderJob?
     private var draining = false
@@ -92,7 +92,7 @@ final class RenderQueue {
         store: ProjectStore,
         settings: LunettaSettings,
         render: @escaping (URL, @escaping @Sendable (Double) -> Void) async throws -> Void = RenderQueue.renderInService,
-        compress: @escaping @Sendable (URL) async throws -> CompressionResult? = CaptureCompressor.compress
+        compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = CaptureCompressor.compress
     ) {
         self.store = store
         self.settings = settings
@@ -168,7 +168,7 @@ final class RenderQueue {
         if settings.compressAfterCapture {
             job.move(to: .compressing)
             do {
-                compressed = try await compress(file)
+                compressed = try await compress(file, settings.compressionLevel)
             } catch {
                 job.compressionFailure = error.localizedDescription
             }

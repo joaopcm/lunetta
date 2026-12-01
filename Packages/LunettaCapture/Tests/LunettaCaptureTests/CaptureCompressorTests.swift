@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
+import LunettaCore
 import Testing
 @testable import LunettaCapture
 
@@ -45,13 +46,14 @@ private func writeFewColorScreenshot(width: Int, height: Int) throws -> URL {
     }
 }
 
-@Test func aScreenshotOfFewColorsShrinksWithoutChangingAPixel() async throws {
+@Test(arguments: [CompressionLevel.low, .medium])
+func aScreenshotOfFewColorsShrinksWithoutChangingAPixel(level: CompressionLevel) async throws {
     let url = try writeFewColorScreenshot(width: 640, height: 400)
     defer { try? FileManager.default.removeItem(at: url) }
     let before = try pixels(at: url)
     let originalSize = try fileSize(url)
 
-    let compressed = try await CaptureCompressor.compress(url)
+    let compressed = try await CaptureCompressor.compress(url, level: level)
 
     let result = try #require(compressed)
 
@@ -61,15 +63,24 @@ private func writeFewColorScreenshot(width: Int, height: Int) throws -> URL {
     #expect(try pixels(at: url) == before)
 }
 
-@Test func aScreenshotOfManyColorsKeepsAPaletteThatStaysClose() async throws {
-    let url = try writeScreenshot(width: 320, height: 240) { x, y in
+/// 320 × 240 colors: a gradient with noise, more than any palette holds.
+private func writeManyColorScreenshot() throws -> URL {
+    try writeScreenshot(width: 320, height: 240) { x, y in
         let noise: Int = (x ^ y) & 15
         return [UInt8(x * 255 / 319), UInt8(y * 255 / 239), UInt8(100 + noise), 255]
     }
+}
+
+private func colorCount(_ rgba: [UInt8]) -> Int {
+    Set(stride(from: 0, to: rgba.count, by: 4).map { rgba[$0..<$0 + 4] }).count
+}
+
+@Test func aScreenshotOfManyColorsKeepsAPaletteThatStaysClose() async throws {
+    let url = try writeManyColorScreenshot()
     defer { try? FileManager.default.removeItem(at: url) }
     let before = try pixels(at: url)
 
-    let compressed = try await CaptureCompressor.compress(url)
+    let compressed = try await CaptureCompressor.compress(url, level: .medium)
 
     try #require(compressed != nil)
 
@@ -83,15 +94,48 @@ private func writeFewColorScreenshot(width: Int, height: Int) throws -> URL {
     #expect(Double(errors.reduce(0, +)) / Double(errors.count) <= 6)
 }
 
+@Test func highKeepsFewerColorsThanMedium() async throws {
+    let url = try writeManyColorScreenshot()
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let compressed = try await CaptureCompressor.compress(url, level: .high)
+
+    try #require(compressed != nil)
+    #expect(colorCount(try pixels(at: url)) <= CaptureCompressor.highPaletteColors)
+}
+
+@Test func lowLeavesAScreenshotTooColorfulForAPaletteAlone() async throws {
+    let url = try writeManyColorScreenshot()
+    defer { try? FileManager.default.removeItem(at: url) }
+    let original = try Data(contentsOf: url)
+
+    let compressed = try await CaptureCompressor.compress(url, level: .low)
+
+    #expect(compressed == nil)
+    #expect(try Data(contentsOf: url) == original)
+}
+
+@Test func lowLeavesARecordingAsRecorded() async throws {
+    let url = temporaryFile("mp4")
+    try await writeMovie(codec: .h264, to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let original = try Data(contentsOf: url)
+
+    let compressed = try await CaptureCompressor.compress(url, level: .low)
+
+    #expect(compressed == nil)
+    #expect(try Data(contentsOf: url) == original)
+}
+
 /// Its 201 colors fit the palette both times, so the second pass writes the same bytes: no smaller, nothing replaced.
 @Test func compressingACompressedScreenshotAgainLeavesItAlone() async throws {
     let url = try writeFewColorScreenshot(width: 128, height: 128)
     defer { try? FileManager.default.removeItem(at: url) }
-    let first = try await CaptureCompressor.compress(url)
+    let first = try await CaptureCompressor.compress(url, level: .medium)
     try #require(first != nil)
     let once = try Data(contentsOf: url)
 
-    let second = try await CaptureCompressor.compress(url)
+    let second = try await CaptureCompressor.compress(url, level: .medium)
 
     #expect(second == nil)
     #expect(try Data(contentsOf: url) == once)
@@ -102,7 +146,7 @@ private func writeFewColorScreenshot(width: Int, height: Int) throws -> URL {
     try Data("not a PNG".utf8).write(to: url)
     defer { try? FileManager.default.removeItem(at: url) }
 
-    let error = try await #require(throws: CaptureError.self) { try await CaptureCompressor.compress(url) }
+    let error = try await #require(throws: CaptureError.self) { try await CaptureCompressor.compress(url, level: .medium) }
 
     #expect(error == .compressionFailed(path: url.path, reason: "ImageIO couldn't read the screenshot"))
     #expect(error.errorDescription?.contains("kept as it was saved") == true)
@@ -115,7 +159,7 @@ private func writeFewColorScreenshot(width: Int, height: Int) throws -> URL {
     defer { try? FileManager.default.removeItem(at: url) }
     let original = try Data(contentsOf: url)
 
-    let result = try await CaptureCompressor.compress(url)
+    let result = try await CaptureCompressor.compress(url, level: .medium)
 
     if let result {
         #expect(result.compressedBytes < result.originalBytes)
@@ -125,18 +169,24 @@ private func writeFewColorScreenshot(width: Int, height: Int) throws -> URL {
     }
     let asset = AVURLAsset(url: url)
     let duration = try await asset.load(.duration)
-    let preset = try await CaptureCompressor.exportPreset(for: asset)
+    let preset = try await CaptureCompressor.exportPreset(for: asset, level: .medium)
     #expect(abs(duration.seconds - 1) < 0.1)
     #expect(preset == AVAssetExportPresetHighestQuality) // still H.264
 }
 
-@Test func aRecordingIsEncodedAgainInItsOwnCodec() async throws {
-    for (codec, preset) in [(AVVideoCodecType.h264, AVAssetExportPresetHighestQuality), (.hevc, AVAssetExportPresetHEVCHighestQuality)] {
+@Test func aRecordingIsEncodedAgainInItsOwnCodecAndHighFitsItIn1080p() async throws {
+    let presets: [(AVVideoCodecType, CompressionLevel, String)] = [
+        (.h264, .medium, AVAssetExportPresetHighestQuality),
+        (.h264, .high, AVAssetExportPreset1920x1080),
+        (.hevc, .medium, AVAssetExportPresetHEVCHighestQuality),
+        (.hevc, .high, AVAssetExportPresetHEVC1920x1080),
+    ]
+    for (codec, level, preset) in presets {
         let url = temporaryFile("mp4")
         try await writeMovie(codec: codec, to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        let picked = try await CaptureCompressor.exportPreset(for: AVURLAsset(url: url))
-        #expect(picked == preset)
+        let picked = try await CaptureCompressor.exportPreset(for: AVURLAsset(url: url), level: level)
+        #expect(picked == preset, "\(codec.rawValue) at \(level)")
     }
 }
 

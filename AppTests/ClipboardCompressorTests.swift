@@ -13,7 +13,7 @@ import Testing
 @MainActor private func makeCompressor(
     on pasteboard: NSPasteboard,
     seen: Seen,
-    compress: @escaping @Sendable (URL) async throws -> CompressionResult? = CaptureCompressor.compress
+    compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = CaptureCompressor.compress
 ) -> ClipboardCompressor {
     ClipboardCompressor(
         settings: LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory),
@@ -37,7 +37,7 @@ private func solidTIFF() throws -> Data {
     return try #require(NSBitmapImageRep(cgImage: image).tiffRepresentation)
 }
 
-private let writeThreeBytes: @Sendable (URL) async throws -> CompressionResult? = { url in
+private let writeThreeBytes: @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = { url, _ in
     try Data([1, 2, 3]).write(to: url)
     return CompressionResult(originalBytes: 1000, compressedBytes: 3)
 }
@@ -98,7 +98,7 @@ private let writeThreeBytes: @Sendable (URL) async throws -> CompressionResult? 
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
     let seen = Seen()
-    let compressor = makeCompressor(on: pasteboard, seen: seen, compress: { _ in nil })
+    let compressor = makeCompressor(on: pasteboard, seen: seen, compress: { _, _ in nil })
     let png = try Data(contentsOf: try writePNG())
     pasteboard.clearContents()
     pasteboard.setData(png, forType: .png)
