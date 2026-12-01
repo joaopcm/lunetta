@@ -75,7 +75,7 @@ final class PreviewInteractionView: NSView {
         case .move: current.rect.offsetBy(dx: point.x - current.start.x, dy: point.y - current.start.y)
         case .resize: resized(current.rect, from: current.start, to: point)
         }
-        let snapped = event.modifierFlags.contains(.command) ? moved : snap(moved)
+        let snapped = current.mode == .move && !event.modifierFlags.contains(.command) ? snap(moved) : moved
         onCameraChange(CGRect(x: snapped.minX / bounds.width, y: snapped.minY / bounds.height, width: snapped.width / bounds.width, height: snapped.height / bounds.height))
     }
 
@@ -114,7 +114,11 @@ final class PreviewInteractionView: NSView {
         switch cameraShape {
         case .circle: NSBezierPath(ovalIn: rect)
         case .roundedSquare, .roundedRectangle:
-            NSBezierPath(roundedRect: rect, xRadius: 0.22 * min(rect.width, rect.height), yRadius: 0.22 * min(rect.width, rect.height))
+            NSBezierPath(
+                roundedRect: rect,
+                xRadius: StudioFrameRenderer.cameraCornerShare * min(rect.width, rect.height),
+                yRadius: StudioFrameRenderer.cameraCornerShare * min(rect.width, rect.height)
+            )
         }
     }
 

@@ -20,7 +20,7 @@ public struct CameraState: Equatable, Sendable {
 public final class StudioFrameRenderer: Sendable {
     private static let macOSDefaultAccent = CIColor(red: 0, green: 122 / 255, blue: 1)
     private static let edgeSoftness: CGFloat = 1
-    private static let cameraCornerShare: CGFloat = 0.22
+    static let cameraCornerShare: CGFloat = 0.22
 
     private let project: RecordingProject
     private let logs: [CaptureEventLog]
@@ -71,14 +71,14 @@ public final class StudioFrameRenderer: Sendable {
         if let placed = Self.placedRect(layout, output: canvas.outputBounds) {
             rect = placed
         } else if project.parts[located.part].camera != nil, let frame = logs[located.part].bubbleFrame(at: located.hostTime) {
-            rect = Self.followingRect(canvas.rect(frame), aspect: CGFloat(layout.shape.aspect), within: canvas.outputBounds)
+            rect = Self.followingRect(canvas.rect(frame), aspect: CGFloat(layout.shape.aspect))
         } else if let first = project.parts.indices.first(where: { project.parts[$0].camera != nil && logs[$0].firstBubbleFrame != nil }),
                   let frame = logs[first].firstBubbleFrame {
             let start = Canvas(region: region(in: logs[first], at: project.parts[first].screenStartHostTime), source: sourceSize, output: outputSize)
-            rect = Self.followingRect(start.rect(frame), aspect: CGFloat(layout.shape.aspect), within: canvas.outputBounds)
+            rect = Self.followingRect(start.rect(frame), aspect: CGFloat(layout.shape.aspect))
         } else {
             let frame = CameraBubbleGeometry.initialFrame(in: canvas.region)
-            rect = Self.followingRect(canvas.rect(frame), aspect: CGFloat(layout.shape.aspect), within: canvas.outputBounds)
+            rect = Self.followingRect(canvas.rect(frame), aspect: CGFloat(layout.shape.aspect))
         }
         let output = canvas.outputBounds
         return CGRect(x: rect.minX / output.width, y: rect.minY / output.height, width: rect.width / output.width, height: rect.height / output.height)
@@ -205,11 +205,11 @@ public final class StudioFrameRenderer: Sendable {
         if let placed = Self.placedRect(layout, output: canvas.outputBounds) {
             unsnapped = placed
         } else if let frame = log.bubbleFrame(at: t) {
-            unsnapped = Self.followingRect(canvas.rect(frame), aspect: aspect, within: canvas.outputBounds)
+            unsnapped = Self.followingRect(canvas.rect(frame), aspect: aspect)
         } else {
             return nil
         }
-        let bounds = CGRect(x: unsnapped.minX.rounded(), y: unsnapped.minY.rounded(), width: unsnapped.width.rounded(), height: unsnapped.height.rounded())
+        let bounds = CGRect(x: Self.even(unsnapped.minX), y: Self.even(unsnapped.minY), width: Self.even(unsnapped.width), height: Self.even(unsnapped.height))
         guard bounds.width >= 1, bounds.height >= 1 else { return nil }
         let filled = Self.filled(camera, into: bounds, mirrored: mirrored)
         let ringWidth = canvas.length(OverlayStyle.bubbleBorderWidth)
@@ -256,13 +256,18 @@ public final class StudioFrameRenderer: Sendable {
     }
 
     /// A recorded bubble is a square in screen points, but a recorded window can scale differently on each axis, so the
-    /// shape is built from its shorter side to stay round, then kept inside the frame.
-    private static func followingRect(_ bubble: CGRect, aspect: CGFloat, within output: CGRect) -> CGRect {
-        let height = min(bubble.width, bubble.height, output.height, output.width / aspect)
+    /// shape is built from its shorter side to stay round. It isn't pulled inside the frame: the recorded bubble isn't either,
+    /// and the outline has to sit on the pixels.
+    private static func followingRect(_ bubble: CGRect, aspect: CGFloat) -> CGRect {
+        let height = min(bubble.width, bubble.height)
         let width = height * aspect
-        let x = min(max(bubble.midX - width / 2, output.minX), output.maxX - width)
-        let y = min(max(bubble.midY - height / 2, output.minY), output.maxY - height)
-        return CGRect(x: x, y: y, width: width, height: height)
+        return CGRect(x: bubble.midX - width / 2, y: bubble.midY - height / 2, width: width, height: height)
+    }
+
+    /// 4:2:0 output shares each chroma sample across a 2×2 block, so an odd edge left a 1–2 px colour fringe (review on a
+    /// 3840-wide export).
+    private static func even(_ value: CGFloat) -> CGFloat {
+        (value / 2).rounded() * 2
     }
 
     private func cameraMask(width: Int, height: Int, ringWidth: CGFloat) -> CameraMask {

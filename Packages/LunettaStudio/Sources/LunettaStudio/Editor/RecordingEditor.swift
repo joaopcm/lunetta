@@ -15,8 +15,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
     private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 2) + Glass.dockSpacing
         + Glass.toolbarHeight + Glass.chromeMargin
-    // Dock 353 pt (measured on macOS 27) plus the 40 pt camera group and 2×16 margins fits 480 wide; 400 tall fits the camera
-    // inspector (estimated 150 pt, checked by theMinimumWindowFitsEitherInspector) above 180 pt of chrome.
+    // Dock 353 pt (measured on macOS 27) plus the 40 pt camera group and 2×16 margins fits 480 wide; 400 tall fits the 140 pt
+    // camera inspector (measured, checked by theMinimumWindowFitsEitherInspector) above 180 pt of chrome.
     static let minimumContentSize = CGSize(width: 480, height: 400)
     private static let drawerReveal: TimeInterval = 0.2
     private static let drawerEase = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
@@ -507,7 +507,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
             zoomLane.selection = []
         }
         setCameraSelected(true)
-        if openInspector { showInspector(.camera) }
+        if openInspector || previewTrailing.constant != 0 { showInspector(.camera) }
         window.makeFirstResponder(interaction)
     }
 
@@ -515,6 +515,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         guard isCameraSelected else { return }
         setCameraSelected(false)
         if selectedZooms.isEmpty { showInspector(nil) }
+        if window.firstResponder === interaction { window.makeFirstResponder(zoomLane) }
     }
 
     private func setCameraSelected(_ selected: Bool) {

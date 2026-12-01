@@ -1039,6 +1039,25 @@ private final class Calls {
         #expect(abs(placement.center.x - 0.5) < 1e-6 && abs(placement.center.y - 0.5) < 1e-6)
     }
 
+    @Test func resizingWithoutCommandKeepsTheCentre() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        fixture.project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.3, y: 0.3), height: 0.45), shape: .roundedRectangle, border: true)
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.window.setContentSize(CGSize(width: 1200, height: 900))
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+        let before = try #require(editor.document.state.camera?.placement)
+        let rect = try #require(editor.interaction.cameraRect())
+        let grab = CGPoint(x: rect.maxX - 3, y: rect.midY)
+
+        try drag(editor.interaction, from: grab, to: CGPoint(x: grab.x - 0.1 * (grab.x - rect.midX), y: grab.y))
+
+        let after = try #require(editor.document.state.camera?.placement)
+        #expect(after.height < before.height)
+        #expect(abs(after.center.x - before.center.x) < 1e-6 && abs(after.center.y - before.center.y) < 1e-6, "\(before.center) → \(after.center)")
+    }
+
     @Test func itSnapsToTheMiddleAndCommandSkipsSnapping() async throws {
         var fixture = try await Fixture.make()
         defer { fixture.remove() }

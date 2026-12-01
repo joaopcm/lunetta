@@ -516,3 +516,15 @@ private func placed(_ center: CGPoint, height: Double, shape: CameraShape = .cir
     #expect(!studio.hasCamera)
     #expect(studio.cameraFrame(at: 1) == nil)
 }
+
+@Test func aBubbleHangingOffTheFrameIsOutlinedWhereItIsDrawn() throws {
+    let offTheEdge: [CaptureEvent] = [.bubble(t: 0, frame: CGRect(x: 450, y: 150, width: 100, height: 100))]
+    let studio = try renderer(project(cameraParts: [1]), events: [offTheEdge])
+
+    #expect(studio.cameraFrame(at: 1) == CGRect(x: 350.0 / 400, y: 50.0 / 300, width: 0.25, height: 100.0 / 300))
+
+    studio.setCamera(CameraLayout(placement: nil, shape: .roundedSquare, border: false), show: true, mirrored: false)
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: red, part: 0, hostTime: 1), size: sourceSize)
+    #expect(frame.at(380, 100).r > 240)
+    #expect(frame.at(320, 100).isScreenGray)
+}
