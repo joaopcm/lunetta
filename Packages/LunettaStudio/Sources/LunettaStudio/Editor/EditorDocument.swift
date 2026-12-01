@@ -6,6 +6,7 @@ struct EditorState: Equatable {
     var camera: CameraLayout? = nil
     var showCamera = true
     var mirrorCamera = false
+    var cursor = CursorStyle.recorded(clicks: true)
 }
 
 @MainActor

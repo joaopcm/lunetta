@@ -1,6 +1,8 @@
 import AppKit
+import ImageIO
 import LunettaCore
 import Testing
+import UniformTypeIdentifiers
 @testable import LunettaStudio
 
 @MainActor
@@ -1268,6 +1270,190 @@ private final class Calls {
             #expect(shown.frame.maxY <= editor.window.contentLayoutRect.maxY + 0.5, "\(why)")
             #expect(abs(shown.frame.height - shown.fittingSize.height) < 0.5, "\(why)")
         }
+    }
+}
+
+@MainActor @Suite(.serialized) struct CursorEditingTests {
+    private let screen = NSScreen.main ?? NSScreen.screens[0]
+
+    private func open(_ fixture: Fixture, _ calls: CameraCalls = CameraCalls()) async throws(RenderError) -> RecordingEditor {
+        try await RecordingEditor.open(
+            project: fixture.project, folder: fixture.folder, on: screen,
+            onSave: {
+                calls.saved.append($0)
+                return true
+            },
+            onClose: {}
+        )
+    }
+
+    private func retinaCursor(in fixture: Fixture) throws {
+        let canvas = try #require(CGContext(
+            data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        canvas.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        let url = fixture.folder.appending(path: "cursors/arrow.png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(canvas.makeImage()), [kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+
+    @Test func theCursorButtonOpensTheCursorInspectorAndClosesTheOthers() async throws {
+        var fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let block = ZoomSegment(id: UUID(), start: 1, end: 3, level: 2, spot: CGPoint(x: 0.5, y: 0.5), follow: .locked)
+        fixture.project.zooms = [block]
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        #expect(editor.transport.cursorButton.isEnabled)
+
+        editor.selectCamera()
+        editor.transport.cursorButton.performClick(nil)
+        #expect(!editor.cursorInspector.isHidden)
+        #expect(editor.cameraInspector.isHidden && !editor.isCameraSelected)
+        #expect(editor.previewTrailing.constant == -(ZoomInspector.width + 32))
+
+        editor.zoomLane.onSelect([block.id])
+        #expect(editor.cursorInspector.isHidden)
+        #expect(!editor.inspector.isHidden)
+
+        editor.transport.cursorButton.performClick(nil)
+        #expect(!editor.cursorInspector.isHidden && editor.inspector.isHidden)
+        #expect(editor.selectedZooms.isEmpty)
+        editor.transport.cursorButton.performClick(nil)
+        #expect(editor.cursorInspector.isHidden)
+        #expect(editor.previewTrailing.constant == 0)
+    }
+
+    @Test func eachControlChangesTheCursorStyle() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try retinaCursor(in: fixture)
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.transport.cursorButton.performClick(nil)
+        let inspector = editor.cursorInspector
+        #expect(editor.document.state.cursor == .recorded(clicks: true))
+        #expect(inspector.effectControl.selectedSegment == 1)
+
+        inspector.onShow(false)
+        inspector.onSize(1.5)
+        inspector.onSmoothing(0.6)
+        inspector.onHidesWhenIdle(true)
+        inspector.onClickEffect(.shrink)
+
+        let expected = CursorStyle(visible: false, size: 1.5, smoothing: 0.6, hidesWhenIdle: true, clickEffect: .shrink)
+        #expect(editor.document.state.cursor == expected)
+        #expect(editor.renderer.cursor == expected)
+        #expect(inspector.showCheckbox.state == .off)
+        #expect(inspector.sizeSlider.doubleValue == 1.5)
+        #expect(inspector.smoothnessSlider.doubleValue == 0.6)
+        #expect(inspector.idleCheckbox.state == .on)
+        #expect(inspector.effectControl.selectedSegment == 2)
+        editor.undo()
+        #expect(editor.renderer.cursor.clickEffect == .pulse)
+    }
+
+    @Test func theSizeSliderEndsWhereTheCursorWouldBlur() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try retinaCursor(in: fixture)
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.transport.cursorButton.performClick(nil)
+
+        #expect(editor.cursorInspector.sizeSlider.minValue == 1)
+        #expect(editor.cursorInspector.sizeSlider.maxValue == 2)
+        #expect(editor.cursorInspector.sizeSlider.isEnabled)
+        editor.cursorInspector.onSize(5)
+        #expect(editor.document.state.cursor.size == 2)
+    }
+
+    @Test func aCursorThatCantGrowDisablesTheSizeSlider() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.transport.cursorButton.performClick(nil)
+
+        #expect(!editor.cursorInspector.sizeSlider.isEnabled)
+        #expect(editor.cursorInspector.sizeSlider.toolTip == "This recording's cursor can't get bigger without blurring")
+    }
+
+    @Test func aSizeSliderDragIsOneUndoStep() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        try retinaCursor(in: fixture)
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.transport.cursorButton.performClick(nil)
+        let inspector = editor.cursorInspector
+
+        inspector.onGestureBegan()
+        inspector.onSize(1.2)
+        inspector.onSize(1.6)
+        inspector.onSize(1.9)
+        inspector.onGestureEnded()
+        #expect(editor.document.state.cursor.size == 1.9)
+
+        editor.undo()
+        #expect(editor.document.state.cursor.size == 1)
+        #expect(!editor.document.canUndo)
+    }
+
+    @Test func savingWritesTheCursorAndKeepsClicksInStep() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let calls = CameraCalls()
+        let editor = try await open(fixture, calls)
+        defer { editor.close() }
+        editor.transport.cursorButton.performClick(nil)
+
+        editor.cursorInspector.onClickEffect(.shrink)
+        editor.cursorInspector.onSmoothing(0.4)
+        editor.save()
+
+        let saved = try #require(calls.saved.last)
+        #expect(saved.cursor == CursorStyle(visible: true, size: 1, smoothing: 0.4, hidesWhenIdle: false, clickEffect: .shrink))
+        #expect(!saved.overlays.clicks)
+        #expect(saved.schemaVersion == 5)
+
+        editor.cursorInspector.onClickEffect(.pulse)
+        editor.save()
+        #expect(try #require(calls.saved.last).overlays.clicks)
+    }
+
+    @Test func aRecordingWithoutCursorImagesDisablesTheButton() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        for part in fixture.project.parts {
+            let line = try JSONEncoder().encode(CaptureEvent.pointer(t: part.screenStartHostTime, x: 260, y: 220))
+            try (line + Data("\n".utf8)).write(to: fixture.folder.appending(path: part.events))
+        }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+
+        #expect(!editor.transport.cursorButton.isEnabled)
+        #expect(editor.transport.cursorButton.toolTip == "This recording has no cursor")
+    }
+
+    @Test func theMinimumWindowFitsTheCursorInspector() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.remove() }
+        let editor = try await open(fixture)
+        defer { editor.close() }
+        editor.window.setContentSize(RecordingEditor.minimumContentSize)
+        editor.transport.cursorButton.performClick(nil)
+        editor.window.contentView?.layoutSubtreeIfNeeded()
+
+        let shown = editor.cursorInspector
+        let why = "inspector \(shown.frame), fitting \(shown.fittingSize), timeline top \(editor.timelinePanel.frame.maxY), content \(editor.window.contentLayoutRect)"
+        #expect(editor.window.contentView?.frame.size == RecordingEditor.minimumContentSize, "\(why)")
+        #expect(shown.frame.minY >= editor.timelinePanel.frame.maxY + 15.5, "\(why)")
+        #expect(shown.frame.maxY <= editor.window.contentLayoutRect.maxY + 0.5, "\(why)")
+        #expect(abs(shown.frame.height - shown.fittingSize.height) < 0.5, "\(why)")
     }
 }
 

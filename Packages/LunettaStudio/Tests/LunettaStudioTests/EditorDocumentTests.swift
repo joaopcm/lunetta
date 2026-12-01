@@ -24,6 +24,18 @@ private let original = EditorState(selection: TrimSelection(duration: 10, frameR
         #expect(document.state.camera == layout)
     }
 
+    @Test func cursorChangesUndoAndRedo() {
+        let document = EditorDocument(original)
+        let style = CursorStyle(visible: true, size: 1.5, smoothing: 0.7, hidesWhenIdle: true, clickEffect: .shrink)
+        document.apply { $0.cursor = style }
+        #expect(document.isDirty)
+
+        document.undo()
+        #expect(document.state == original)
+        document.redo()
+        #expect(document.state.cursor == style)
+    }
+
     @Test func aCameraPlacementIsNormalizedToTheOutput() {
         let output = PixelSize(width: 3024, height: 1964)
         let document = EditorDocument(original, cameraOutput: output, pixelsPerPoint: 2)

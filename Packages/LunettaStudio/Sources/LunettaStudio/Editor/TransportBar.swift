@@ -11,6 +11,7 @@ final class TransportBar: NSView {
     var onAutoZoom: () -> Void = {}
     var onAddZoom: () -> Void = {}
     var onCamera: () -> Void = {}
+    var onCursor: () -> Void = {}
 
     let playButton = GlassButton()
     let saveButton = GlassButton()
@@ -19,6 +20,7 @@ final class TransportBar: NSView {
     let autoZoomButton = TransportBar.iconButton("wand.and.stars", "Auto Zoom")
     let addZoomButton = TransportBar.iconButton("plus.magnifyingglass", "Add Zoom")
     let cameraButton = TransportBar.iconButton("person.crop.circle", "Camera")
+    let cursorButton = TransportBar.iconButton("cursorarrow", "Cursor")
     private let timeLabel = NSTextField(labelWithString: "")
 
     var timeText: String { timeLabel.stringValue }
@@ -42,7 +44,7 @@ final class TransportBar: NSView {
         saveButton.setAccessibilityLabel("Save")
         saveButton.target = self
         saveButton.action = #selector(save)
-        for (button, action) in [(undoButton, #selector(undo)), (redoButton, #selector(redo)), (autoZoomButton, #selector(autoZoom)), (addZoomButton, #selector(addZoom)), (cameraButton, #selector(camera))] {
+        for (button, action) in [(undoButton, #selector(undo)), (redoButton, #selector(redo)), (autoZoomButton, #selector(autoZoom)), (addZoomButton, #selector(addZoom)), (cameraButton, #selector(camera)), (cursorButton, #selector(cursor))] {
             button.target = self
             button.action = action
         }
@@ -53,7 +55,7 @@ final class TransportBar: NSView {
             Glass.toolbar([undoButton, redoButton], blending: .withinWindow),
             Glass.toolbar([playButton, timeLabel], blending: .withinWindow),
             Glass.toolbar([autoZoomButton, addZoomButton], blending: .withinWindow),
-            Glass.toolbar([cameraButton], blending: .withinWindow),
+            Glass.toolbar([cameraButton, cursorButton], blending: .withinWindow),
             Glass.toolbar([saveButton], tint: .controlAccentColor, blending: .withinWindow),
         ])
         dock.spacing = Glass.dockSpacing
@@ -90,6 +92,11 @@ final class TransportBar: NSView {
         cameraButton.toolTip = hasCamera ? "Camera" : "This recording has no camera"
     }
 
+    func update(hasCursor: Bool) {
+        cursorButton.isEnabled = hasCursor
+        cursorButton.toolTip = hasCursor ? "Cursor" : "This recording has no cursor"
+    }
+
     private static func iconButton(_ symbol: String, _ label: String) -> GlassButton {
         let button = GlassButton()
         button.title = ""
@@ -113,4 +120,5 @@ final class TransportBar: NSView {
     @objc private func autoZoom() { onAutoZoom() }
     @objc private func addZoom() { onAddZoom() }
     @objc private func camera() { onCamera() }
+    @objc private func cursor() { onCursor() }
 }
