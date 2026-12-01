@@ -89,7 +89,10 @@ struct CursorPathTests {
 
     @Test func exactAtAReleaseBetweenFrames() {
         var events = samples(from: 0, to: 1) { _ in CGPoint(x: 50, y: 50) }
-        events += stride(from: 1.003, through: 3, by: 1.0 / 97).map { t in .pointer(t: t, x: 50 + 600 * (t - 1) * (t - 1), y: 50 + 90 * (t - 1)) }
+        events += stride(from: 1.003, through: 3, by: 1.0 / 97).map { (t: Double) -> CaptureEvent in
+            let since: Double = t - 1
+            return .pointer(t: t, x: 50 + 600 * since * since, y: 50 + 90 * since)
+        }
         let release = 1.5 + step * 0.37
         events += [.click(t: 1, x: 50, y: 50), .release(t: release)]
         let log = CaptureEventLog(events)
@@ -111,7 +114,11 @@ struct CursorPathTests {
 
     @Test func aFastFlickAtThirtyFramesStillGlides() {
         var events = samples(from: 0, to: 1) { _ in CGPoint(x: 0, y: 0) }
-        events += stride(from: 1.0 + 1.0 / 120, through: 1.0 + 4.0 / 120, by: 1.0 / 120).map { t in .pointer(t: t, x: 500 * (t - 1) * 30, y: 0) }
+        let flickStep: Double = 1.0 / 120
+        events += stride(from: 1 + flickStep, through: 1 + 4 * flickStep, by: flickStep).map { (t: Double) -> CaptureEvent in
+            let since: Double = t - 1
+            return .pointer(t: t, x: 500 * since * 30, y: 0)
+        }
         events += samples(from: 1.04, to: 2) { _ in CGPoint(x: 500, y: 0) }
         let log = CaptureEventLog(events)
         let smoothed = CursorPath(log: log, span: 0...2, smoothing: 1, frameRate: .thirty)
