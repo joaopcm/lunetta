@@ -41,6 +41,7 @@ final class AnnotationRenderCache {
 @MainActor
 public enum AnnotationRenderer {
     static let highlightAlpha: CGFloat = 0.45
+    static let spotlightShade: CGFloat = 0.5
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let boldLineHeightRatio: CGFloat = {
         let reference: CGFloat = 100
@@ -89,7 +90,16 @@ public enum AnnotationRenderer {
         visibleRect: CGRect? = nil,
         cache: AnnotationRenderCache? = nil
     ) {
+        let spotlights = annotations.filter { $0.kind == .spotlight }.map(\.bounds)
+        var isDimmed = false
         for annotation in annotations {
+            if annotation.kind == .spotlight {
+                if !isDimmed {
+                    isDimmed = true
+                    dim(CGRect(x: 0, y: 0, width: base.width, height: base.height), except: spotlights, in: context)
+                }
+                continue
+            }
             if let visibleRect {
                 let margin = max(annotation.lineWidth * 3, 2)
                 guard annotation.bounds.insetBy(dx: -margin, dy: -margin).intersects(visibleRect) else { continue }
@@ -98,6 +108,20 @@ public enum AnnotationRenderer {
             draw(annotation, over: base, in: context, cache: cache)
             context.restoreGState()
         }
+    }
+
+    /// Every spotlight cuts its hole in one shared shade, laid at the first spotlight's place in the stack:
+    /// what's under it dims with the image, what's above stays bright, and overlapping spotlights never darken twice.
+    private static func dim(_ image: CGRect, except spotlights: [CGRect], in context: CGContext) {
+        context.saveGState()
+        context.clip(to: image)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        context.setFillColor(CGColor(gray: 0, alpha: spotlightShade))
+        context.fill(image)
+        context.setBlendMode(.clear)
+        context.fill(spotlights)
+        context.endTransparencyLayer()
+        context.restoreGState()
     }
 
     static func textFont(fittingLineHeight height: CGFloat) -> NSFont {
@@ -126,6 +150,8 @@ public enum AnnotationRenderer {
 
     private static func draw(_ annotation: Annotation, over base: CGImage, in context: CGContext, cache: AnnotationRenderCache?) {
         switch annotation.kind {
+        case .spotlight:
+            return
         case .rectangle:
             context.setStrokeColor(annotation.color.cgColor)
             context.setLineWidth(annotation.lineWidth)

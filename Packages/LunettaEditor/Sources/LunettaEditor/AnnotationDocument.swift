@@ -115,6 +115,7 @@ extension Annotation.Kind {
         case .highlighter: "Highlight"
         case .blur: "Blur"
         case .pixelate: "Pixelate"
+        case .spotlight: "Spotlight"
         }
     }
 }

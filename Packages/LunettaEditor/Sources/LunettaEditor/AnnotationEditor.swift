@@ -33,6 +33,7 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
             ToolItem(tool: .rectangle, symbol: "rectangle", label: "Rectangle", hint: "Drag to draw a rectangle"),
             ToolItem(tool: .text, symbol: "textformat", label: "Text", hint: "Click where you want to type"),
             ToolItem(tool: .highlighter, symbol: "highlighter", label: "Highlighter", hint: "Drag across text to highlight it, or anywhere to highlight an area"),
+            ToolItem(tool: .spotlight, symbol: "flashlight.on.fill", label: "Spotlight", hint: "Drag over what should stand out; everything else dims"),
         ],
         [
             ToolItem(tool: .blur, symbol: "drop.halffull", label: "Blur", hint: "Drag over anything you want to blur"),
@@ -54,8 +55,8 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
     private static let zoomFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
     private static let easeOut = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
-    // Open dock (history 70 + color 52 + tools with slider 377 + save 58 + 3×8 gaps = 581 pt) + 2×16 margins = 613 pt.
-    private static let minimumContentSize = CGSize(width: 620, height: 400)
+    // Open dock (history 70 + color 52 + tools with slider 407 + save 58 + 3×8 gaps = 611 pt) + 2×16 margins = 643 pt.
+    private static let minimumContentSize = CGSize(width: 650, height: 400)
     private static weak var colorPanelOwner: AnnotationEditor?
 
     public let window: NSWindow

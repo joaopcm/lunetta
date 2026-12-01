@@ -9,11 +9,12 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case highlighter
         case blur(sigma: CGFloat)
         case pixelate(block: CGFloat)
+        case spotlight
 
         public var usesColor: Bool {
             switch self {
             case .arrow, .rectangle, .text, .highlighter: true
-            case .blur, .pixelate: false
+            case .blur, .pixelate, .spotlight: false
             }
         }
 
@@ -22,7 +23,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
             switch self {
             case .blur(let sigma): sigma
             case .pixelate(let block): block
-            case .arrow, .rectangle, .text, .highlighter: nil
+            case .arrow, .rectangle, .text, .highlighter, .spotlight: nil
             }
         }
 
@@ -30,7 +31,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
             switch self {
             case .blur: .blur(sigma: size)
             case .pixelate: .pixelate(block: size)
-            case .arrow, .rectangle, .text, .highlighter: self
+            case .arrow, .rectangle, .text, .highlighter, .spotlight: self
             }
         }
     }
@@ -166,7 +167,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
             return nearest <= lineWidth / 2 + tolerance
         case .highlighter where !lines.isEmpty:
             return lines.contains { $0.insetBy(dx: -tolerance, dy: -tolerance).contains(point) }
-        case .rectangle, .text, .highlighter, .blur, .pixelate:
+        case .rectangle, .text, .highlighter, .blur, .pixelate, .spotlight:
             return bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
         }
     }

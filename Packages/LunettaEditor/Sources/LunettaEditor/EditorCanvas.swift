@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 @MainActor
 public final class EditorCanvas: NSView, NSTextFieldDelegate {
     public enum Tool: CaseIterable, Sendable {
-        case select, arrow, rectangle, text, highlighter, blur, pixelate, crop
+        case select, arrow, rectangle, text, highlighter, spotlight, blur, pixelate, crop
 
         /// The tool that draws `kind`, if the dock slider adjusts it.
         init?(sliding kind: Annotation.Kind) {
@@ -12,7 +12,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
             case .arrow: self = .arrow
             case .blur: self = .blur
             case .pixelate: self = .pixelate
-            case .rectangle, .text, .highlighter: return nil
+            case .rectangle, .text, .highlighter, .spotlight: return nil
             }
         }
 
@@ -20,7 +20,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
             switch self {
             case .arrow: .arrowThickness
             case .blur, .pixelate: .obscuring
-            case .select, .rectangle, .text, .highlighter, .crop: nil
+            case .select, .rectangle, .text, .highlighter, .spotlight, .crop: nil
             }
         }
 
@@ -31,6 +31,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
             case .rectangle: "r"
             case .text: "t"
             case .highlighter: "h"
+            case .spotlight: "s"
             case .blur: "b"
             case .pixelate: "p"
             case .crop: "c"
@@ -469,6 +470,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
         case .arrow: .arrow
         case .rectangle: .rectangle
         case .highlighter: .highlighter
+        case .spotlight: .spotlight
         case .blur: .blur(sigma: nextSliderSize(for: .blur))
         case .pixelate: .pixelate(block: nextSliderSize(for: .pixelate))
         }
@@ -511,7 +513,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
             return .iBeam
         case .highlighter:
             return wordPosition(at: point) == nil ? .crosshair : .iBeam
-        case .arrow, .rectangle, .blur, .pixelate, .crop:
+        case .arrow, .rectangle, .spotlight, .blur, .pixelate, .crop:
             return .crosshair
         }
     }
@@ -546,7 +548,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
             selectedID = nil
             let word = wordPosition(at: point)!
             gesture = .highlightingText(from: word, to: word, textHighlight(from: word, to: word, id: UUID()))
-        case .arrow, .rectangle, .highlighter, .blur, .pixelate:
+        case .arrow, .rectangle, .highlighter, .spotlight, .blur, .pixelate:
             selectedID = nil
             gesture = newAnnotationKind(for: tool).map {
                 .drawing(Annotation(
