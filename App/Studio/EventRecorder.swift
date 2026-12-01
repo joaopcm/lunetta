@@ -51,18 +51,8 @@ final class EventRecorder {
     }
 
     func start() {
-        let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: buttons, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.logClick() }
-        }) {
-            monitors.append(global)
-        }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: buttons, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.logClick() }
-            return event
-        }) {
-            monitors.append(local)
-        }
+        monitor([.leftMouseDown, .rightMouseDown, .otherMouseDown]) { $0.logClick() }
+        monitor([.leftMouseUp, .rightMouseUp, .otherMouseUp]) { $0.logRelease() }
         guard let screen = NSScreen.main ?? NSScreen.screens.first else {
             failure = failure ?? EventRecorderError.noScreen
             return
@@ -134,9 +124,27 @@ final class EventRecorder {
         return DisplayGeometry.appKitRect(fromTopLeftGlobal: topLeft, mainDisplayHeight: CGDisplayBounds(CGMainDisplayID()).height)
     }
 
-    private func logClick() {
+    func logClick() {
         let location = pointer()
         record(.click(t: now(), x: location.x, y: location.y))
+    }
+
+    func logRelease() {
+        record(.release(t: now()))
+    }
+
+    private func monitor(_ buttons: NSEvent.EventTypeMask, log: @escaping @MainActor (EventRecorder) -> Void) {
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: buttons, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self.map(log) }
+        }) {
+            monitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: buttons, handler: { [weak self] event in
+            MainActor.assumeIsolated { self.map(log) }
+            return event
+        }) {
+            monitors.append(local)
+        }
     }
 
     private func logCursorChange(at t: Double) {
