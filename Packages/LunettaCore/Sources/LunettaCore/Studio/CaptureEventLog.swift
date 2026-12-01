@@ -109,6 +109,14 @@ public struct CaptureEventLog: Equatable, Sendable {
             .map { (t: $0.t, point: $0.value) }
     }
 
+    var activityTimes: [Double] {
+        (pointers.map(\.t) + clickList.map(\.t)).sorted()
+    }
+
+    var clickTimes: [Double] {
+        clickList.map(\.t)
+    }
+
     public var hasReleases: Bool {
         !releases.isEmpty
     }
