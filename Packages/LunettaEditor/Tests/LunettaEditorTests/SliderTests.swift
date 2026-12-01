@@ -252,7 +252,7 @@ struct SliderTests {
 
 /// A canvas in a 400×300 window over a 200×100 image, so the image sits unscaled 100 pt in from the window's edges.
 @MainActor
-private final class CanvasHarness {
+final class CanvasHarness {
     let document: AnnotationDocument
     let canvas: EditorCanvas
     let window: NSWindow
