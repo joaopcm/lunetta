@@ -262,7 +262,7 @@ final class CaptureCoordinator {
     private let pointerLocation: @MainActor () -> CGPoint
     private let copyToClipboard: @MainActor (URL, Data) throws -> Void
     private let writePNG: @Sendable (CGImage, URL) async throws -> Data
-    private let compress: @Sendable (URL) async throws -> CompressionResult?
+    private let compress: @Sendable (URL, CompressionLevel) async throws -> CompressionResult?
     private let playShutterSound: @MainActor () -> Void
     private let onSaved: @MainActor (URL, _ thumbnail: CGImage?, PendingCompression?) -> Void
     private let onRecorded: @MainActor (RecordingProject, _ thumbnail: CGImage?) -> Void
@@ -296,7 +296,7 @@ final class CaptureCoordinator {
         pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
         copyToClipboard: @escaping @MainActor (URL, Data) throws -> Void = { url, data in try NSPasteboard.general.copyPNGData(data, fileURL: url) },
         writePNG: @escaping @Sendable (CGImage, URL) async throws -> Data = CaptureCoordinator.writePNG,
-        compress: @escaping @Sendable (URL) async throws -> CompressionResult? = CaptureCompressor.compress,
+        compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = CaptureCompressor.compress,
         playShutterSound: @escaping @MainActor () -> Void = {},
         onSaved: @escaping @MainActor (URL, _ thumbnail: CGImage?, PendingCompression?) -> Void = { _, _, _ in },
         onRecorded: @escaping @MainActor (RecordingProject, _ thumbnail: CGImage?) -> Void = { _, _ in },
@@ -848,7 +848,8 @@ final class CaptureCoordinator {
     private func compressIfOn(_ url: URL) -> PendingCompression? {
         guard settings.compressAfterCapture else { return nil }
         let compress = compress
-        return Task.detached(priority: .userInitiated) { try await compress(url) }
+        let level = settings.compressionLevel
+        return Task.detached(priority: .userInitiated) { try await compress(url, level) }
     }
 
     /// Upload after capture copies the link once the bucket answers; copying the image first would only be overwritten.

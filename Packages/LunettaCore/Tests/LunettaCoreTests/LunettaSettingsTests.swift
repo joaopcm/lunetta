@@ -203,6 +203,16 @@ private final class ChangeFlag: @unchecked Sendable {
     #expect(changeIsSeen(\.compressCopiedMedia, becomes: true))
 }
 
+@MainActor @Test func compressionLevelDefaultsToMediumRoundTripsAndIgnoresUnknownValues() {
+    let store = MemoryStore()
+    #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).compressionLevel == .medium)
+    LunettaSettings(store: store, defaultSaveFolder: desktop).compressionLevel = .high
+    #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).compressionLevel == .high)
+    store.set("extreme", forKey: "compressionLevel")
+    #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).compressionLevel == .medium)
+    #expect(changeIsSeen(\.compressionLevel, becomes: .low))
+}
+
 @MainActor @Test func pickerPromptExplainedDefaultsOffAndRoundTrips() {
     let store = MemoryStore()
     #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).pickerPromptExplained == false)

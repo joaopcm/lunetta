@@ -145,7 +145,7 @@ private final class FailureBox: Sendable {
                     try Data("rendered".utf8).write(to: file, options: .atomic)
                 }
             },
-            compress: { _ in
+            compress: { _, _ in
                 for await _ in compressionGate.stream { break }
                 if let failure = compressionError.value.withLock({ $0 }) { throw failure }
                 return CompressionResult(originalBytes: 1000, compressedBytes: 380)
