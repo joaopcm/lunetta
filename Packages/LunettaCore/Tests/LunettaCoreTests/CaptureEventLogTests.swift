@@ -30,6 +30,8 @@ struct CaptureEventLogTests {
         #expect(log.bubbleFrame(at: 0.9) == nil)
         #expect(log.bubbleFrame(at: 2) == first)
         #expect(log.bubbleFrame(at: 9) == second)
+        #expect(log.firstBubbleFrame == first)
+        #expect(CaptureEventLog([]).firstBubbleFrame == nil)
         #expect(log.windowFrame(at: 0.9) == nil)
         #expect(log.windowFrame(at: 2) == first)
         #expect(log.windowFrame(at: 9) == second)
