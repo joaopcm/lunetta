@@ -117,9 +117,9 @@ private let writeThreeBytes: @Sendable (URL, CompressionLevel) async throws -> C
     defer { pasteboard.releaseGlobally() }
     let seen = Seen()
     let release = AsyncStream<Void>.makeStream()
-    let compressor = makeCompressor(on: pasteboard, seen: seen) { url, _ in
+    let compressor = makeCompressor(on: pasteboard, seen: seen) { url, level in
         for await _ in release.stream { break }
-        return try await writeThreeBytes(url)
+        return try await writeThreeBytes(url, level)
     }
     pasteboard.clearContents()
     pasteboard.setData(try solidTIFF(), forType: .tiff)
