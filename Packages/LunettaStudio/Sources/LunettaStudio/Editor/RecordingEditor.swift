@@ -445,8 +445,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     }
 
     private func setInspector(open: Bool) {
-        let preview: CGFloat = open ? -(ZoomInspector.width + Glass.chromeMargin) : 0
-        let inspectorEdge: CGFloat = open ? preview : Glass.chromeMargin
+        let inspectorEdge: CGFloat = open ? -(ZoomInspector.width + Glass.chromeMargin) : Glass.chromeMargin
+        let preview: CGFloat = open ? inspectorEdge - Glass.chromeMargin : 0
         inspectorBottom.isActive = open && !inspector.isHidden
         cameraInspectorBottom.isActive = open && !cameraInspector.isHidden
         guard previewTrailing.constant != preview else { return }

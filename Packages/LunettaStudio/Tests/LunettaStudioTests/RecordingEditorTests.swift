@@ -389,7 +389,7 @@ private final class Calls {
 
         editor.zoomLane.onSelect([block.id])
 
-        #expect(editor.previewTrailing.constant == -236)
+        #expect(editor.previewTrailing.constant == -252)
         #expect(abs(editor.playhead - 1.6) < 1e-9)
         #expect(!editor.isPlaying)
         editor.zoomLane.onSelect([])
@@ -997,7 +997,7 @@ private final class Calls {
         #expect(editor.isCameraSelected)
         #expect(editor.document.state.camera == nil)
         #expect(!editor.cameraInspector.isHidden)
-        #expect(editor.previewTrailing.constant == -(ZoomInspector.width + 16))
+        #expect(editor.previewTrailing.constant == -(ZoomInspector.width + 32))
         #expect(!editor.isDirty)
     }
 
