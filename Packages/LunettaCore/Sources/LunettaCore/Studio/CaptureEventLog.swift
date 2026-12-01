@@ -11,10 +11,11 @@ public enum CaptureEvent: Codable, Equatable, Sendable {
     case bubble(t: Double, frame: CGRect)
     case window(t: Double, frame: CGRect)
     case cursorVisible(t: Double, visible: Bool)
+    case release(t: Double)
 
     var time: Double {
         switch self {
-        case .pointer(let t, _, _), .cursor(let t, _, _, _), .click(let t, _, _), .key(let t, _), .bubble(let t, _), .window(let t, _), .cursorVisible(let t, _):
+        case .pointer(let t, _, _), .cursor(let t, _, _, _), .click(let t, _, _), .key(let t, _), .bubble(let t, _), .window(let t, _), .cursorVisible(let t, _), .release(let t):
             t
         }
     }
@@ -43,6 +44,7 @@ public struct CaptureEventLog: Equatable, Sendable {
     private var bubbles: [Timed<CGRect>] = []
     private var windows: [Timed<CGRect>] = []
     private var visibility: [Timed<Bool>] = []
+    private var releases: [Double] = []
 
     public init(_ events: [CaptureEvent]) {
         for event in events {
@@ -54,6 +56,7 @@ public struct CaptureEventLog: Equatable, Sendable {
             case .bubble(let t, let frame): bubbles.append(Timed(t: t, value: frame))
             case .window(let t, let frame): windows.append(Timed(t: t, value: frame))
             case .cursorVisible(let t, let visible): visibility.append(Timed(t: t, value: visible))
+            case .release(let t): releases.append(t)
             }
         }
         pointers = Self.sorted(pointers)
@@ -63,6 +66,7 @@ public struct CaptureEventLog: Equatable, Sendable {
         bubbles = Self.sorted(bubbles)
         windows = Self.sorted(windows)
         visibility = Self.sorted(visibility)
+        releases.sort()
     }
 
     public static func read(jsonLines: Data) -> CaptureEventLog {
@@ -105,6 +109,43 @@ public struct CaptureEventLog: Equatable, Sendable {
             .map { (t: $0.t, point: $0.value) }
     }
 
+    var activityTimes: [Double] {
+        (pointers.map(\.t) + clickList.map(\.t)).sorted()
+    }
+
+    /// Pointer samples whose move from the previous one beats `speed` (pt/s), with the time between them floored at
+    /// `shortestInterval` so two samples logged in the same tick don't read as infinitely fast.
+    func pointerJumps(fasterThan speed: Double, shortestInterval: Double, in range: ClosedRange<Double>) -> [(t: Double, point: CGPoint)] {
+        zip(pointers, pointers.dropFirst()).compactMap { previous, next in
+            guard range.contains(next.t) else { return nil }
+            let distance = hypot(next.value.x - previous.value.x, next.value.y - previous.value.y)
+            return distance / max(next.t - previous.t, shortestInterval) > speed ? (next.t, next.value) : nil
+        }
+    }
+
+    var clickTimes: [Double] {
+        clickList.map(\.t)
+    }
+
+    public var hasReleases: Bool {
+        !releases.isEmpty
+    }
+
+    public func releases(in range: ClosedRange<Double>) -> [Double] {
+        releases.filter { range.contains($0) }
+    }
+
+    /// A press whose release never reached the log (AppKit's nested tracking loops swallow some mouse-ups) isn't held:
+    /// a press is held only until the first release logged before the next press.
+    public func buttonHeld(at t: Double) -> Bool {
+        guard let index = Self.lastIndex(in: clickList, atOrBefore: t) else { return false }
+        let press = clickList[index].t
+        let nextPress = index + 1 < clickList.count ? clickList[index + 1].t : .infinity
+        let first = releases.partitioningIndex { $0 >= press }
+        guard first < releases.count, releases[first] <= nextPress else { return false }
+        return t < releases[first]
+    }
+
     public func keyTimes(in range: ClosedRange<Double>) -> [Double] {
         keys.map(\.t).filter { range.contains($0) }
     }
@@ -141,11 +182,15 @@ public struct CaptureEventLog: Equatable, Sendable {
     }
 
     private static func lastIndex<Value>(in list: [Timed<Value>], atOrBefore t: Double) -> Int? {
+        lastIndex(count: list.count, atOrBefore: t, time: { list[$0].t })
+    }
+
+    private static func lastIndex(count: Int, atOrBefore t: Double, time: (Int) -> Double) -> Int? {
         var low = 0
-        var high = list.count
+        var high = count
         while low < high {
             let mid = (low + high) / 2
-            if list[mid].t <= t { low = mid + 1 } else { high = mid }
+            if time(mid) <= t { low = mid + 1 } else { high = mid }
         }
         return low == 0 ? nil : low - 1
     }

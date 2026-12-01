@@ -517,7 +517,7 @@ final class CaptureCoordinator {
         case .window(let id): (.window, id)
         case .area, .windowInPlace: (.area, nil)
         }
-        let project = RecordingProject(
+        var project = RecordingProject(
             id: UUID(),
             createdAt: now(),
             mode: mode,
@@ -533,6 +533,9 @@ final class CaptureCoordinator {
             ),
             output: ProjectOutput(file: output, codec: options.codec, frameRate: options.frameRate, capsToUHD: settings.capsRenderToUHD)
         )
+        var smoothed = CursorStyle.recorded(clicks: project.overlays.clicks)
+        smoothed.smoothing = CursorStyle.defaultSmoothing
+        project.cursor = smoothed
         return try RawCapture(store: projects, project: project, camera: overlays.camera ? camera : nil)
     }
 

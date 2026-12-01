@@ -2311,6 +2311,21 @@ func rawRecordingsShowOverlaysOutOfTheCapture(recordsRaw: Bool) async throws {
     #expect(overlays.clickColorHex.wholeMatch(of: /#[0-9A-F]{6}/) != nil)
 }
 
+@MainActor @Test func newRecordingIsSmoothedByDefault() async throws {
+    var recorded: [RecordingProject] = []
+    let harness = try Harness(
+        selection: .area(recordedArea),
+        showsClicks: true,
+        recordsRaw: true,
+        onRecorded: { project, _ in recorded.append(project) }
+    )
+    await harness.coordinator.toggleRecording(.area)
+    await harness.coordinator.stopRecording()
+    let project = try #require(recorded.first)
+    #expect(project.cursor == CursorStyle(visible: true, size: 1, smoothing: CursorStyle.defaultSmoothing, hidesWhenIdle: false, clickEffect: .pulse))
+    #expect(try harness.projects.load(project.id).cursor == project.cursor)
+}
+
 @MainActor @Test func aRawWindowRecordingKeepsMacOSClickCirclesAndNamesItsWindow() async throws {
     let window = CapturableWindow(id: 42, frame: CGRect(x: 50, y: 100, width: 400, height: 300))
     let recorder = FakeRecorder()
@@ -2330,6 +2345,7 @@ func rawRecordingsShowOverlaysOutOfTheCapture(recordsRaw: Bool) async throws {
     #expect(project.mode == .window && project.windowID == 42)
     #expect(project.region == CGRect(x: 50, y: 982 - 400, width: 400, height: 300))
     #expect(!project.overlays.clicks)
+    #expect(project.cursor?.clickEffect == CursorClickEffect.none)
     #expect(harness.clickRings.shownOver.isEmpty)
 }
 

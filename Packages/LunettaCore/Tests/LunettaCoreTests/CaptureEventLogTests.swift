@@ -3,6 +3,38 @@ import Testing
 @testable import LunettaCore
 
 struct CaptureEventLogTests {
+    @Test func releaseEndsHold() {
+        let log = CaptureEventLog([.click(t: 1, x: 0, y: 0), .release(t: 2)])
+        #expect(log.hasReleases)
+        #expect(log.buttonHeld(at: 1.5))
+        #expect(!log.buttonHeld(at: 2.5))
+        #expect(!log.buttonHeld(at: 0.5))
+
+        let old = CaptureEventLog([.click(t: 1, x: 0, y: 0)])
+        #expect(!old.hasReleases)
+        #expect(!old.buttonHeld(at: 1.5))
+    }
+
+    @Test func aPressWhoseReleaseWasLostIsNotHeld() {
+        let log = CaptureEventLog([.click(t: 0.5, x: 0, y: 0), .click(t: 2.5, x: 0, y: 0), .release(t: 2.56)])
+        #expect(!log.buttonHeld(at: 1.5))
+        #expect(!log.buttonHeld(at: 2.4))
+        #expect(log.buttonHeld(at: 2.53))
+        #expect(!log.buttonHeld(at: 2.6))
+    }
+
+    @Test func aReleaseAtThePressInstantIsReleased() {
+        let log = CaptureEventLog([.click(t: 1, x: 0, y: 0), .release(t: 1)])
+        #expect(!log.buttonHeld(at: 1))
+        #expect(!log.buttonHeld(at: 1.5))
+    }
+
+    @Test func aReleaseSurvivesTheJSONLines() throws {
+        let line = try JSONEncoder().encode(CaptureEvent.release(t: 3))
+        let log = CaptureEventLog.read(jsonLines: line + Data("\n".utf8))
+        #expect(log.hasReleases)
+    }
+
     @Test func pointerInterpolatesBetweenSamplesAndHoldsAfterTheLast() {
         let log = CaptureEventLog([
             .pointer(t: 2, x: 10, y: 20),

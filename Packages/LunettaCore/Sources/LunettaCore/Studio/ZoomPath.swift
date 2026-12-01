@@ -120,8 +120,8 @@ public struct ZoomPath: Sendable {
                         target = clampedCentre(target, size: size)
                     }
                 }
-                spring(&centre.x, &velocity.x, toward: target.x, omega: omega, dt: step)
-                spring(&centre.y, &velocity.y, toward: target.y, omega: omega, dt: step)
+                CriticalSpring.step(&centre.x, &velocity.x, toward: target.x, omega: omega, dt: step)
+                CriticalSpring.step(&centre.y, &velocity.y, toward: target.y, omega: omega, dt: step)
                 centres.append(centre)
             }
         }
@@ -140,14 +140,6 @@ public struct ZoomPath: Sendable {
         if value > centre + halfWidth { return value - (centre + halfWidth) }
         if value < centre - halfWidth { return value - (centre - halfWidth) }
         return 0
-    }
-
-    private static func spring(_ x: inout CGFloat, _ v: inout CGFloat, toward goal: CGFloat, omega: Double, dt: Double) {
-        let offset = x - goal
-        let decay = exp(-omega * dt)
-        let k = v + omega * offset
-        x = goal + (offset + k * dt) * decay
-        v = (v - omega * k * dt) * decay
     }
 
     private static func clampedCentre(_ centre: CGPoint, size: Double) -> CGPoint {
@@ -174,6 +166,6 @@ private extension CGRect {
     }
 }
 
-private func lerp(_ a: CGPoint, _ b: CGPoint, _ u: Double) -> CGPoint {
+func lerp(_ a: CGPoint, _ b: CGPoint, _ u: Double) -> CGPoint {
     CGPoint(x: a.x * (1 - u) + b.x * u, y: a.y * (1 - u) + b.y * u)
 }

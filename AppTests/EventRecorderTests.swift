@@ -241,6 +241,29 @@ private struct Fixture {
 }
 
 @MainActor
+@Test func logsRelease() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    var time = 5.0
+    let recorder = EventRecorder(
+        writer: fixture.writer,
+        cursors: CursorImageStore(folder: fixture.cursorsFolder),
+        windowID: nil,
+        now: { time },
+        pointer: { CGPoint(x: 10, y: 20) },
+        cursor: { nil }
+    )
+
+    recorder.logClick()
+    time = 6
+    recorder.logRelease()
+    try recorder.stop()
+
+    #expect(try fixture.events() == [.click(t: 5, x: 10, y: 20), .release(t: 6)])
+    #expect(CaptureEventLog(try fixture.events()).buttonHeld(at: 5.5))
+}
+
+@MainActor
 @Test func keysAndBubblesAreStampedWithTheClock() throws {
     let fixture = try Fixture()
     defer { fixture.remove() }

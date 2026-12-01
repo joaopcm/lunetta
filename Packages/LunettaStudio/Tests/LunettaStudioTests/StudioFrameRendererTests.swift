@@ -528,3 +528,242 @@ private func placed(_ center: CGPoint, height: Double, shape: CameraShape = .cir
     #expect(frame.at(380, 100).r > 240)
     #expect(frame.at(320, 100).isScreenGray)
 }
+
+private func cursorImages(_ images: [(name: String, pixels: Int, dpi: Double)]) throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cursors-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for image in images {
+        let canvas = CGContext(
+            data: nil, width: image.pixels, height: image.pixels, bitsPerComponent: 8, bytesPerRow: image.pixels * 4,
+            space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        canvas.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: image.pixels, height: image.pixels))
+        let destination = CGImageDestinationCreateWithURL(folder.appendingPathComponent(image.name) as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, canvas.makeImage()!, [kCGImagePropertyDPIWidth: image.dpi, kCGImagePropertyDPIHeight: image.dpi] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+    return folder
+}
+
+private extension Rendered {
+    var blackPixels: Int {
+        stride(from: 0, to: bytes.count, by: 4).filter { bytes[$0] <= 2 && bytes[$0 + 1] <= 2 && bytes[$0 + 2] <= 2 }.count
+    }
+}
+
+private let quiet = ProjectOverlays(clicks: false, keys: false, camera: false, clickColorHex: "#FF0000", cameraMirrored: false)
+
+private func styled(_ style: CursorStyle, _ base: RecordingProject = project(overlays: quiet)) -> RecordingProject {
+    var styled = base
+    styled.cursor = style
+    return styled
+}
+
+private func style(size: Double = 1, smoothing: Double = 0, hides: Bool = false, effect: CursorClickEffect = .none, visible: Bool = true) -> CursorStyle {
+    CursorStyle(visible: visible, size: size, smoothing: smoothing, hidesWhenIdle: hides, clickEffect: effect)
+}
+
+private let fastMove: [CaptureEvent] = [
+    .cursor(t: 0, image: "arrow.png", hotspotX: 1, hotspotY: 1),
+    .pointer(t: 0, x: 150, y: 250),
+    .pointer(t: 1, x: 150, y: 250),
+    .pointer(t: 1.2, x: 450, y: 250),
+    .pointer(t: 3, x: 450, y: 250),
+]
+
+@Test func nilStyleRendersAsBefore() throws {
+    let events: [CaptureEvent] = arrowAt300x250 + [
+        .pointer(t: 1, x: 320, y: 240),
+        .click(t: 2, x: 330, y: 250),
+        .key(t: 2.1, label: "⌘S"),
+        .pointer(t: 3, x: 200, y: 200),
+    ]
+    let recorded = project()
+    let explicit = styled(.recorded(clicks: recorded.overlays.clicks), recorded)
+    let before = try renderer(recorded, events: [events])
+    let after = try renderer(explicit, events: [events])
+    #expect(before.cursor == .recorded(clicks: true))
+    for t in [0.5, 1.5, 2.05, 2.2, 2.9] {
+        let a = render(before.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+        let b = render(after.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+        #expect(a.bytes == b.bytes, "frame at \(t)")
+    }
+}
+
+@Test func sizeScalesAroundHotspot() throws {
+    let studio = try renderer(styled(style(size: 2)), events: [arrowAt300x250])
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 1), size: sourceSize)
+
+    // The tip stays on (200, 150); the (1, 1) pt hotspot scales to (2, 2), so the 16 px image spans x 198..213, y 136..151.
+    #expect(frame.at(199, 150).isCursorBlack)
+    #expect(frame.at(212, 137).isCursorBlack)
+    #expect(frame.at(196, 150).isScreenGray)
+    #expect(frame.at(215, 137).isScreenGray)
+    #expect(frame.at(212, 134).isScreenGray)
+    #expect(frame.at(199, 153).isScreenGray)
+}
+
+@Test func smoothedCursorDrawnWhereThePathSays() throws {
+    let studio = try renderer(styled(style(smoothing: 1)), events: [fastMove])
+    let path = CursorPath(log: CaptureEventLog(fastMove), span: 0...60, smoothing: 1, frameRate: .thirty)
+    let t = 1.15
+    let smoothed = try #require(path.pointer(at: t))
+    let raw = try #require(CaptureEventLog(fastMove).pointer(at: t))
+    #expect(raw.x - smoothed.x > 50)
+
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+    let tip = (x: Int((smoothed.x - area.minX).rounded()), y: Int((smoothed.y - area.minY).rounded()))
+    #expect(frame.at(tip.x + 1, tip.y - 2).isCursorBlack)
+    #expect(frame.at(Int(raw.x - area.minX) + 2, Int(raw.y - area.minY) - 2).isScreenGray)
+}
+
+@Test func zoomFollowsSmoothedPointer() throws {
+    var zoomed = styled(style(smoothing: 1))
+    zoomed.zooms = [ZoomSegment(id: UUID(), start: 0, end: 3, level: 2, spot: CGPoint(x: 0.125, y: 0.5), follow: .lockedThenPans)]
+    let studio = try renderer(zoomed, events: [fastMove])
+    let path = CursorPath(log: CaptureEventLog(fastMove), span: 0...60, smoothing: 1, frameRate: .thirty)
+    let expected = ZoomPath(zooms: zoomed.zooms, duration: 60, frameRate: .thirty) { t in
+        ZoomScene(region: area, pointer: path.pointer(at: t))
+    }
+    var raw = zoomed
+    raw.cursor = style(smoothing: 0)
+    let unsmoothed = try renderer(raw, events: [fastMove])
+    for t in [1.1, 1.2, 1.4] {
+        #expect(studio.visibleRect(at: t) == expected.visibleRect(at: t))
+    }
+    #expect(studio.visibleRect(at: 1.2) != unsmoothed.visibleRect(at: 1.2))
+
+    studio.setCursor(style(smoothing: 0))
+    #expect(studio.visibleRect(at: 1.2) == unsmoothed.visibleRect(at: 1.2))
+    let spot = try #require(studio.pointerSpot(at: 1.15))
+    #expect(spot == CGPoint(x: (CaptureEventLog(fastMove).pointer(at: 1.15)!.x - area.minX) / area.width, y: 0.5))
+    studio.setCursor(style(smoothing: 1))
+    let smoothedSpot = try #require(studio.pointerSpot(at: 1.15))
+    #expect(smoothedSpot.x == (path.pointer(at: 1.15)!.x - area.minX) / area.width)
+}
+
+@Test func trimDoesNotMoveTheCursor() throws {
+    let whole = styled(style(smoothing: 1))
+    var trimmed = whole
+    trimmed.trim = 1.1...60
+    let a = try renderer(whole, events: [fastMove])
+    let b = try renderer(trimmed, events: [fastMove])
+    for t in [1.12, 1.2, 1.5] {
+        let first = render(a.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+        let second = render(b.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+        #expect(first.bytes == second.bytes)
+    }
+}
+
+@Test func eachPartSmoothsItsOwnPointer() throws {
+    let still: [CaptureEvent] = [.cursor(t: 0, image: "arrow.png", hotspotX: 1, hotspotY: 1), .pointer(t: 0, x: 300, y: 250)]
+    let studio = try renderer(styled(style(smoothing: 1), project(overlays: quiet, parts: 2)), events: [still, fastMove])
+    let path = CursorPath(log: CaptureEventLog(fastMove), span: 0...60, smoothing: 1, frameRate: .thirty)
+    let t = 1.15
+    let smoothed = try #require(path.pointer(at: t))
+    let raw = try #require(CaptureEventLog(fastMove).pointer(at: t))
+    #expect(raw.x - smoothed.x > 50)
+
+    let second = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 1, hostTime: t), size: sourceSize)
+    let tip = (x: Int((smoothed.x - area.minX).rounded()), y: Int((smoothed.y - area.minY).rounded()))
+    #expect(second.at(tip.x + 1, tip.y - 2).isCursorBlack)
+    #expect(second.at(Int(raw.x - area.minX) + 2, Int(raw.y - area.minY) - 2).isScreenGray)
+
+    let first = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+    #expect(first.at(199, 150).isCursorBlack)
+}
+
+@Test func windowModeUsesSmoothedPoint() throws {
+    let leaving: [CaptureEvent] = [
+        .window(t: 0, frame: area),
+        .cursor(t: 0, image: "arrow.png", hotspotX: 1, hotspotY: 1),
+        .pointer(t: 0, x: 140, y: 250),
+        .pointer(t: 1, x: 140, y: 250),
+        .pointer(t: 1.1, x: 60, y: 250),
+        .pointer(t: 3, x: 60, y: 250),
+    ]
+    let out = try renderer(styled(style(smoothing: 1), project(mode: .window, overlays: quiet)), events: [leaving])
+    let rawOutside = render(out.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 1.1), size: sourceSize)
+    #expect(rawOutside.blackPixels > 0, "the raw pointer left the window, the smoothed one is still inside")
+
+    let entering: [CaptureEvent] = [
+        .window(t: 0, frame: area),
+        .cursor(t: 0, image: "arrow.png", hotspotX: 1, hotspotY: 1),
+        .pointer(t: 0, x: 60, y: 250),
+        .pointer(t: 1, x: 60, y: 250),
+        .pointer(t: 1.1, x: 200, y: 250),
+        .pointer(t: 3, x: 200, y: 250),
+    ]
+    let into = try renderer(styled(style(smoothing: 1), project(mode: .window, overlays: quiet)), events: [entering])
+    let rawInside = render(into.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 1.1), size: sourceSize)
+    #expect(rawInside.blackPixels == 0, "the raw pointer is inside, the smoothed one hasn't crossed the edge yet")
+}
+
+@Test func sizeRangeUsesLeastSharpImage() throws {
+    let mixed = try cursorImages([("arrow.png", 16, 144), ("hand.png", 8, 72)])
+    let both: [CaptureEvent] = [
+        .pointer(t: 0, x: 300, y: 250),
+        .cursor(t: 0, image: "arrow.png", hotspotX: 1, hotspotY: 1),
+        .cursor(t: 1, image: "hand.png", hotspotX: 1, hotspotY: 1),
+    ]
+    #expect(try renderer(project(), events: [both], cursors: mixed).cursorSizeRange(pixelsPerPoint: 2) == 1...1)
+
+    let sharp = try cursorImages([("arrow.png", 16, 144)])
+    #expect(try renderer(project(), events: [arrowAt300x250], cursors: sharp).cursorSizeRange(pixelsPerPoint: 1) == 1...2)
+
+    let tenTimes = try cursorImages([("arrow.png", 80, 720)])
+    #expect(try renderer(project(), events: [arrowAt300x250], cursors: tenTimes).cursorSizeRange(pixelsPerPoint: 2) == 1...CursorStyle.sizeLimit)
+}
+
+@Test func hasCursorOnlyWhenALogHasACursorImage() throws {
+    #expect(try renderer(project(), events: [arrowAt300x250]).hasCursor)
+    #expect(try !renderer(project(), events: [[.pointer(t: 0, x: 300, y: 250)]]).hasCursor)
+}
+
+@Test func idleCursorFades() throws {
+    let studio = try renderer(styled(style(hides: true)), events: [arrowAt300x250])
+    let awake = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 0.5), size: sourceSize)
+    #expect(awake.at(199, 150).isCursorBlack)
+    let fading = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: CursorTuning.standard.idleDelay + OverlayStyle.exitDuration / 6), size: sourceSize)
+    let mid = fading.at(199, 150)
+    #expect(mid.r > 5 && mid.r < 125)
+    let asleep = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 3), size: sourceSize)
+    #expect(asleep.blackPixels == 0)
+}
+
+@Test func shrinkOnClick() throws {
+    let events = arrowAt300x250 + [.click(t: 2, x: 300, y: 250)]
+    let studio = try renderer(styled(style(effect: .shrink)), events: [events])
+    let deepest = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 2 + OverlayStyle.clickPulseDuration / 3), size: sourceSize)
+
+    // 0.8 of 8 pt is 6.4 px around the (1, 1) hotspot, x 199.2..205.6: the tip stays put and the far corner pulls in.
+    #expect(deepest.at(200, 149).isCursorBlack)
+    #expect(deepest.at(204, 145).isCursorBlack)
+    #expect(deepest.at(206, 143).isScreenGray)
+    let after = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 2 + OverlayStyle.clickPulseDuration), size: sourceSize)
+    #expect(after.at(206, 143).isCursorBlack)
+}
+
+@Test func hiddenCursor() throws {
+    let studio = try renderer(styled(style(visible: false)), events: [arrowAt300x250])
+    let frame = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 1), size: sourceSize)
+    #expect(frame.blackPixels == 0)
+}
+
+@Test func pulseOnlyForPulseEffect() throws {
+    let events = arrowAt300x250 + [.click(t: 2, x: 350, y: 250)]
+    func ring(_ project: RecordingProject) throws -> RGBA {
+        let studio = try renderer(project, events: [events])
+        return render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 2.05), size: sourceSize).at(250, 150)
+    }
+    let clicksOn = ProjectOverlays(clicks: true, keys: false, camera: false, clickColorHex: "#FF0000", cameraMirrored: false)
+    #expect(try ring(styled(style(effect: .none), project(overlays: clicksOn))).isScreenGray)
+    let pulsing = try ring(styled(style(effect: .pulse), project(overlays: quiet)))
+    #expect(pulsing.r > pulsing.g + 15)
+
+    let studio = try renderer(project(overlays: quiet), events: [events])
+    studio.setCursor(style(effect: .pulse))
+    let set = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: 2.05), size: sourceSize).at(250, 150)
+    #expect(set.r > set.g + 15)
+}

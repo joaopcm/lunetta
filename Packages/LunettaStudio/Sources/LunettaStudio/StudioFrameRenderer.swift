@@ -17,6 +17,11 @@ public struct CameraState: Equatable, Sendable {
     }
 }
 
+private struct CursorRendering: Sendable {
+    var style: CursorStyle
+    var paths: [CursorPath]
+}
+
 public final class StudioFrameRenderer: Sendable {
     private static let macOSDefaultAccent = CIColor(red: 0, green: 122 / 255, blue: 1)
     private static let edgeSoftness: CGFloat = 1
@@ -31,6 +36,9 @@ public final class StudioFrameRenderer: Sendable {
     private let untrimmed: ProjectTimeline
     private let keyCapsules = Mutex<[String: KeyCapsule]>([:])
     private let zoomState: Mutex<(zooms: [ZoomSegment], path: ZoomPath)>
+    private let cursorState: Mutex<CursorRendering>
+    private let partSpans: [ClosedRange<Double>]
+    private let appearances: [CursorAppearance]
     private let cameraState: Mutex<CameraState>
     private let cameraMasks = Mutex<[CameraMaskKey: CameraMask]>([:])
 
@@ -46,7 +54,13 @@ public final class StudioFrameRenderer: Sendable {
         self.outputSize = outputSize
         self.untrimmed = untrimmed
         clickTint = SRGBColor(hex: project.overlays.clickColorHex).map { CIColor(red: $0.red, green: $0.green, blue: $0.blue) } ?? Self.macOSDefaultAccent
-        zoomState = Mutex((project.zooms, Self.path(for: project.zooms, project: project, logs: logs, untrimmed: untrimmed)))
+        let style = project.cursor ?? .recorded(clicks: project.overlays.clicks)
+        let spans = Self.partSpans(of: project, untrimmed: untrimmed)
+        let paths = Self.cursorPaths(smoothing: style.smoothing, project: project, logs: logs, spans: spans)
+        partSpans = spans
+        appearances = logs.map { CursorAppearance(log: $0) }
+        cursorState = Mutex(CursorRendering(style: style, paths: paths))
+        zoomState = Mutex((project.zooms, Self.path(for: project.zooms, project: project, logs: logs, paths: paths, untrimmed: untrimmed)))
         cameraState = Mutex(CameraState(layout: project.camera, show: project.overlays.camera, mirrored: project.overlays.cameraMirrored))
     }
 
@@ -84,12 +98,41 @@ public final class StudioFrameRenderer: Sendable {
         return CGRect(x: rect.minX / output.width, y: rect.minY / output.height, width: rect.width / output.width, height: rect.height / output.height)
     }
 
+    public var cursor: CursorStyle {
+        cursorState.withLock { $0.style }
+    }
+
+    public func setCursor(_ style: CursorStyle) {
+        guard style.smoothing != cursor.smoothing else {
+            cursorState.withLock { $0.style = style }
+            return
+        }
+        let paths = Self.cursorPaths(smoothing: style.smoothing, project: project, logs: logs, spans: partSpans)
+        let zooms = self.zooms
+        let path = Self.path(for: zooms, project: project, logs: logs, paths: paths, untrimmed: untrimmed)
+        cursorState.withLock { $0 = CursorRendering(style: style, paths: paths) }
+        zoomState.withLock { $0 = (zooms, path) }
+    }
+
+    public var hasCursor: Bool {
+        logs.contains { !$0.cursorImageNames.isEmpty }
+    }
+
+    /// Sizes that never upscale a cursor image past its own pixels at the export's `pixelsPerPoint`: the least sharp
+    /// image the recording uses decides, capped at `CursorStyle.sizeLimit`.
+    public func cursorSizeRange(pixelsPerPoint: Double) -> ClosedRange<Double> {
+        let names = logs.reduce(into: Set<String>()) { $0.formUnion($1.cursorImageNames) }
+        guard pixelsPerPoint > 0, let least = names.compactMap({ cursors.pixelsPerPoint(named: $0) }).min() else { return 1...1 }
+        return 1...max(1, min(CursorStyle.sizeLimit, least / pixelsPerPoint))
+    }
+
     public var zooms: [ZoomSegment] {
         zoomState.withLock { $0.zooms }
     }
 
     public func setZooms(_ zooms: [ZoomSegment]) {
-        let path = Self.path(for: zooms, project: project, logs: logs, untrimmed: untrimmed)
+        let paths = cursorState.withLock { $0.paths }
+        let path = Self.path(for: zooms, project: project, logs: logs, paths: paths, untrimmed: untrimmed)
         zoomState.withLock { $0 = (zooms, path) }
     }
 
@@ -101,7 +144,8 @@ public final class StudioFrameRenderer: Sendable {
         let located = untrimmed.locate(t)
         let log = logs[located.part]
         let region = region(in: log, at: located.hostTime)
-        guard let pointer = log.pointer(at: located.hostTime), region.contains(pointer) else { return nil }
+        let paths = cursorState.withLock { $0.paths }
+        guard let pointer = paths[located.part].pointer(at: located.hostTime), region.contains(pointer) else { return nil }
         return CGPoint(x: (pointer.x - region.minX) / region.width, y: (pointer.y - region.minY) / region.height)
     }
 
@@ -117,8 +161,9 @@ public final class StudioFrameRenderer: Sendable {
         let canvas = Canvas(region: region, source: sourceSize, output: outputSize)
         let t = untrimmed.untrimmedTime(part: part, partTime: hostTime - project.parts[part].screenStartHostTime)
         let zoomed = Canvas(region: region, visible: visibleRect(at: t), source: sourceSize, output: outputSize)
+        let cursorSetup = cursorState.withLock { $0 }
         var layers: [CIImage] = []
-        if project.overlays.clicks { layers += clickRings(in: log, at: hostTime, on: zoomed) }
+        if cursorSetup.style.clickEffect == .pulse { layers += clickRings(in: log, at: hostTime, on: zoomed) }
         if project.overlays.keys, let keys = keysCapsule(in: log, at: hostTime, on: canvas) { layers.append(keys) }
         let cameraSetup = self.camera
         if cameraSetup.show, let camera {
@@ -130,17 +175,32 @@ public final class StudioFrameRenderer: Sendable {
                 layers.append(bubble)
             }
         }
-        if let cursor = cursor(in: log, at: hostTime, on: zoomed) { layers.append(cursor) }
+        if let cursor = cursorImage(part: part, at: hostTime, on: zoomed, setup: cursorSetup) { layers.append(cursor) }
         return layers
             .reduce(screen.transformed(by: zoomed.sourceToOutput)) { $1.composited(over: $0) }
             .cropped(to: canvas.outputBounds)
     }
 
-    private static func path(for zooms: [ZoomSegment], project: RecordingProject, logs: [CaptureEventLog], untrimmed: ProjectTimeline) -> ZoomPath {
+    private static func path(for zooms: [ZoomSegment], project: RecordingProject, logs: [CaptureEventLog], paths: [CursorPath], untrimmed: ProjectTimeline) -> ZoomPath {
         ZoomPath(zooms: zooms, duration: untrimmed.untrimmedDuration, frameRate: project.output.frameRate) { t in
             let located = untrimmed.locate(t)
             let log = logs[located.part]
-            return ZoomScene(region: region(of: project, in: log, at: located.hostTime), pointer: log.pointer(at: located.hostTime))
+            return ZoomScene(region: region(of: project, in: log, at: located.hostTime), pointer: paths[located.part].pointer(at: located.hostTime))
+        }
+    }
+
+    private static func partSpans(of project: RecordingProject, untrimmed: ProjectTimeline) -> [ClosedRange<Double>] {
+        project.parts.indices.map { part in
+            let offset = untrimmed.untrimmedTime(part: part, partTime: 0)
+            let end = part + 1 < project.parts.count ? untrimmed.untrimmedTime(part: part + 1, partTime: 0) : untrimmed.untrimmedDuration
+            let start = project.parts[part].screenStartHostTime
+            return start...(start + max(0, end - offset))
+        }
+    }
+
+    private static func cursorPaths(smoothing: Double, project: RecordingProject, logs: [CaptureEventLog], spans: [ClosedRange<Double>]) -> [CursorPath] {
+        zip(logs, spans).map { log, span in
+            CursorPath(log: log, span: span, smoothing: smoothing, frameRate: project.output.frameRate)
         }
     }
 
@@ -303,18 +363,30 @@ public final class StudioFrameRenderer: Sendable {
         return context.makeImage().map { CIImage(cgImage: $0) } ?? .empty()
     }
 
-    private func cursor(in log: CaptureEventLog, at t: Double, on canvas: Canvas) -> CIImage? {
-        guard log.cursorVisible(at: t), let pointer = log.pointer(at: t), let shape = log.cursor(at: t), let image = cursors.image(named: shape.image) else {
+    private func cursorImage(part: Int, at t: Double, on canvas: Canvas, setup: CursorRendering) -> CIImage? {
+        let log = logs[part]
+        let style = setup.style
+        guard style.visible, log.cursorVisible(at: t), let pointer = setup.paths[part].pointer(at: t), let shape = log.cursor(at: t),
+              let image = cursors.image(named: shape.image)
+        else {
             return nil
         }
         if project.mode == .window, !canvas.region.contains(pointer) { return nil }
-        let scale = canvas.length(1)
+        let opacity = style.hidesWhenIdle ? appearances[part].idleOpacity(at: t) : 1
+        guard opacity > 0 else { return nil }
+        let shrink = style.clickEffect == .shrink ? appearances[part].clickScale(at: t) : 1
+        let scale = canvas.length(1) * style.size * shrink
         let tip = canvas.point(pointer)
         let top = tip.y + shape.hotspot.y * scale
-        return image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(
+        let placed = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(
             translationX: tip.x - shape.hotspot.x * scale,
             y: top - image.extent.height * scale
         )))
+        guard opacity < 1 else { return placed }
+        let fade = CIFilter.colorMatrix()
+        fade.inputImage = placed
+        fade.aVector = CIVector(x: 0, y: 0, z: 0, w: opacity)
+        return fade.outputImage ?? placed
     }
 
     private static func disc(at center: CGPoint, radius: CGFloat, color: CIColor) -> CIImage {
@@ -413,24 +485,5 @@ private struct Canvas {
 
     func length(_ points: Double) -> CGFloat {
         points * pixelsPerPoint.x
-    }
-}
-
-/// `OverlayStyle.easeOutControlPoints` as a cubic Bézier, the curve Core Animation runs the on-screen overlays on.
-private enum EaseOut {
-    static func value(at progress: Double) -> Double {
-        let (x1, y1, x2, y2) = OverlayStyle.easeOutControlPoints
-        var low = 0.0
-        var high = 1.0
-        while true {
-            let mid = (low + high) / 2
-            guard mid > low, mid < high else { return curve(mid, y1, y2) }
-            if curve(mid, x1, x2) < progress { low = mid } else { high = mid }
-        }
-    }
-
-    private static func curve(_ s: Double, _ p1: Double, _ p2: Double) -> Double {
-        let rest = 1 - s
-        return 3 * rest * rest * s * p1 + 3 * rest * s * s * p2 + s * s * s
     }
 }

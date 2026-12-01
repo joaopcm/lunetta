@@ -25,6 +25,7 @@ struct RecordingProjectTests {
         json["schemaVersion"] = schemaVersion
         json.removeValue(forKey: "zooms")
         json.removeValue(forKey: "camera")
+        json.removeValue(forKey: "cursor")
         return try JSONSerialization.data(withJSONObject: json)
     }
 
@@ -46,13 +47,13 @@ struct RecordingProjectTests {
     }
 
     @Test func aNewerSchemaSaysWhichVersionsAreInvolved() throws {
-        let data = Data(#"{"schemaVersion": 5}"#.utf8)
+        let data = Data(#"{"schemaVersion": 6}"#.utf8)
         let error = try #require(throws: ProjectError.self) {
             try RecordingProject.decode(data, file: "p.json")
         }
-        #expect(error == .unsupportedVersion(found: 5, supported: 4, file: "p.json"))
+        #expect(error == .unsupportedVersion(found: 6, supported: 5, file: "p.json"))
         let description = try #require(error.errorDescription)
-        #expect(description.contains("5") && description.contains("4") && description.contains("p.json"))
+        #expect(description.contains("6") && description.contains("5") && description.contains("p.json"))
     }
 
     @Test func aVersion1ProjectLoadsAsTheCurrentVersionWithNoTrim() throws {
@@ -62,7 +63,7 @@ struct RecordingProjectTests {
         json.removeValue(forKey: "trim")
         json.removeValue(forKey: "zooms")
         let decoded = try RecordingProject.decode(JSONSerialization.data(withJSONObject: json), file: "p.json")
-        #expect(decoded.schemaVersion == 4)
+        #expect(decoded.schemaVersion == 5)
         #expect(decoded.trim == nil)
         #expect(decoded.origin == .recorded)
     }
@@ -87,7 +88,7 @@ struct RecordingProjectTests {
     @Test func aVersion2ProjectOpensWithNoZooms() throws {
         let project = try RecordingProject.decode(fixtureJSON(schemaVersion: 2), file: "project.json")
         #expect(project.zooms.isEmpty)
-        #expect(project.schemaVersion == 4)
+        #expect(project.schemaVersion == 5)
     }
 
     @Test func zoomsRoundTrip() throws {
@@ -123,16 +124,28 @@ struct RecordingProjectTests {
         #expect(project.normalizingZooms(duration: 20).zooms == [ZoomSegment(id: id, start: 2, end: 20, level: 2, spot: .zero, follow: .locked)])
     }
 
-    @Test func aVersion5ProjectNamesTheNewerLunetta() throws {
-        #expect(throws: ProjectError.unsupportedVersion(found: 5, supported: 4, file: "p")) {
-            try RecordingProject.decode(fixtureJSON(schemaVersion: 5), file: "p")
+    @Test func aVersion6ProjectNamesTheNewerLunetta() throws {
+        #expect(throws: ProjectError.unsupportedVersion(found: 6, supported: 5, file: "p")) {
+            try RecordingProject.decode(fixtureJSON(schemaVersion: 6), file: "p")
         }
+    }
+
+    @Test func aVersion4ProjectOpensWithNoCursorStyle() throws {
+        let project = try RecordingProject.decode(fixtureJSON(schemaVersion: 4), file: "project.json")
+        #expect(project.cursor == nil)
+        #expect(project.schemaVersion == 5)
+    }
+
+    @Test func cursorStyleRoundTrips() throws {
+        var project = project()
+        project.cursor = CursorStyle(visible: false, size: 2.5, smoothing: 0.4, hidesWhenIdle: true, clickEffect: .shrink)
+        #expect(try RecordingProject.decode(project.encoded(), file: "p").cursor == project.cursor)
     }
 
     @Test func aVersion3ProjectOpensWithNoCameraLayout() throws {
         let project = try RecordingProject.decode(fixtureJSON(schemaVersion: 3), file: "project.json")
         #expect(project.camera == nil)
-        #expect(project.schemaVersion == 4)
+        #expect(project.schemaVersion == 5)
     }
 
     @Test func cameraLayoutRoundTrips() throws {

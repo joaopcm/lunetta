@@ -66,7 +66,7 @@ public enum ProjectError: LocalizedError, Equatable {
 }
 
 public struct RecordingProject: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 4
+    public static let currentSchemaVersion = 5
 
     public var schemaVersion: Int
     public var id: UUID
@@ -86,6 +86,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         didSet { zooms = ZoomSegment.normalized(zooms) }
     }
     public var camera: CameraLayout?
+    public var cursor: CursorStyle?
 
     public init(
         schemaVersion: Int = RecordingProject.currentSchemaVersion,
@@ -103,7 +104,8 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         trim: ClosedRange<Double>? = nil,
         origin: ProjectOrigin = .recorded,
         zooms: [ZoomSegment] = [],
-        camera: CameraLayout? = nil
+        camera: CameraLayout? = nil,
+        cursor: CursorStyle? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -121,6 +123,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         self.origin = origin
         self.zooms = ZoomSegment.normalized(zooms)
         self.camera = camera
+        self.cursor = cursor
     }
 
     public init(from decoder: any Decoder) throws {
@@ -141,6 +144,7 @@ public struct RecordingProject: Codable, Equatable, Sendable {
         origin = try container.decodeIfPresent(ProjectOrigin.self, forKey: .origin) ?? .recorded
         zooms = ZoomSegment.normalized(try container.decodeIfPresent([ZoomSegment].self, forKey: .zooms) ?? [])
         camera = try container.decodeIfPresent(CameraLayout.self, forKey: .camera)
+        cursor = try container.decodeIfPresent(CursorStyle.self, forKey: .cursor)
     }
 
     public func normalizingZooms(duration: Double) -> RecordingProject {
