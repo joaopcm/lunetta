@@ -521,7 +521,7 @@ private struct Harness {
         copiedBytes: @escaping @MainActor (Data) -> Void = { _ in },
         writePNG: (@Sendable (CGImage, URL) async throws -> Data)? = nil,
         compressOn: Bool = false,
-        compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = { _ in nil },
+        compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = { _, _ in nil },
         onSaved: @escaping @MainActor (URL) -> Void = { _ in },
         onCompression: @escaping @MainActor (PendingCompression?) -> Void = { _ in },
         onRecorded: @escaping @MainActor (RecordingProject, CGImage?) -> Void = { _, _ in },
