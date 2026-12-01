@@ -1356,7 +1356,7 @@ private final class Calls {
         #expect(editor.renderer.cursor.clickEffect == .pulse)
     }
 
-    @Test func theSizeSliderEndsWhereTheCursorWouldBlur() async throws {
+    @Test func theSizeSliderSpansTheWholeRangeForARetinaCursor() async throws {
         let fixture = try await Fixture.make()
         defer { fixture.remove() }
         try retinaCursor(in: fixture)
@@ -1365,21 +1365,12 @@ private final class Calls {
         editor.transport.cursorButton.performClick(nil)
 
         #expect(editor.cursorInspector.sizeSlider.minValue == 1)
-        #expect(editor.cursorInspector.sizeSlider.maxValue == 2)
+        #expect(editor.cursorInspector.sizeSlider.maxValue == CursorStyle.sizeLimit)
         #expect(editor.cursorInspector.sizeSlider.isEnabled)
         editor.cursorInspector.onSize(5)
-        #expect(editor.document.state.cursor.size == 2)
-    }
-
-    @Test func aCursorThatCantGrowDisablesTheSizeSlider() async throws {
-        let fixture = try await Fixture.make()
-        defer { fixture.remove() }
-        let editor = try await open(fixture)
-        defer { editor.close() }
-        editor.transport.cursorButton.performClick(nil)
-
-        #expect(!editor.cursorInspector.sizeSlider.isEnabled)
-        #expect(editor.cursorInspector.sizeSlider.toolTip == "This recording's cursor can't get bigger without blurring")
+        #expect(editor.document.state.cursor.size == CursorStyle.sizeLimit)
+        editor.cursorInspector.onSize(0.5)
+        #expect(editor.document.state.cursor.size == 1)
     }
 
     @Test func aSizeSliderDragIsOneUndoStep() async throws {

@@ -46,7 +46,6 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private(set) var selectedZooms: Set<UUID> = []
     private(set) var isCameraSelected = false
     private(set) var isCursorInspectorOpen = false
-    private let cursorSizeRange: ClosedRange<Double>
     private let cameraOutput: PixelSize
     private let pixelsPerPoint: Double
     private let player: AVPlayer
@@ -122,10 +121,6 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         self.onClose = onClose
         cameraOutput = composition.fullOutputSize
         pixelsPerPoint = composition.pixelsPerPoint
-        let sizeRange = composition.renderer.cursorSizeRange(pixelsPerPoint: composition.pixelsPerPoint)
-        cursorSizeRange = sizeRange
-        var cursor = project.cursor ?? .recorded(clicks: project.overlays.clicks)
-        cursor.size = min(max(cursor.size, sizeRange.lowerBound), sizeRange.upperBound)
         document = EditorDocument(
             EditorState(
                 selection: TrimSelection(duration: composition.timeline.untrimmedDuration, frameRate: project.output.frameRate, trim: project.trim),
@@ -133,7 +128,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
                 camera: project.camera,
                 showCamera: project.overlays.camera,
                 mirrorCamera: project.overlays.cameraMirrored,
-                cursor: cursor
+                cursor: project.cursor ?? .recorded(clicks: project.overlays.clicks)
             ),
             cameraOutput: composition.fullOutputSize,
             pixelsPerPoint: composition.pixelsPerPoint
@@ -619,11 +614,11 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     }
 
     private func resizeCursor(to size: Double) {
-        changeCursor { $0.size = min(max(size, cursorSizeRange.lowerBound), cursorSizeRange.upperBound) }
+        changeCursor { $0.size = min(max(size, 1), CursorStyle.sizeLimit) }
     }
 
     private func updateCursorInspector() {
-        cursorInspector.show(document.state.cursor, sizeRange: cursorSizeRange)
+        cursorInspector.show(document.state.cursor)
     }
 
     private func hideCamera() {
