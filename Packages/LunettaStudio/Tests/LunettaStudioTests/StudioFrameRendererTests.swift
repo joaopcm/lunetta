@@ -656,6 +656,24 @@ private let fastMove: [CaptureEvent] = [
     }
 }
 
+@Test func eachPartSmoothsItsOwnPointer() throws {
+    let still: [CaptureEvent] = [.cursor(t: 0, image: "arrow.png", hotspotX: 1, hotspotY: 1), .pointer(t: 0, x: 300, y: 250)]
+    let studio = try renderer(styled(style(smoothing: 1), project(overlays: quiet, parts: 2)), events: [still, fastMove])
+    let path = CursorPath(log: CaptureEventLog(fastMove), span: 0...60, smoothing: 1, frameRate: .thirty)
+    let t = 1.15
+    let smoothed = try #require(path.pointer(at: t))
+    let raw = try #require(CaptureEventLog(fastMove).pointer(at: t))
+    #expect(raw.x - smoothed.x > 50)
+
+    let second = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 1, hostTime: t), size: sourceSize)
+    let tip = (x: Int((smoothed.x - area.minX).rounded()), y: Int((smoothed.y - area.minY).rounded()))
+    #expect(second.at(tip.x + 1, tip.y - 2).isCursorBlack)
+    #expect(second.at(Int(raw.x - area.minX) + 2, Int(raw.y - area.minY) - 2).isScreenGray)
+
+    let first = render(studio.frame(screen: gray(sourceSize), camera: nil, part: 0, hostTime: t), size: sourceSize)
+    #expect(first.at(199, 150).isCursorBlack)
+}
+
 @Test func windowModeUsesSmoothedPoint() throws {
     let leaving: [CaptureEvent] = [
         .window(t: 0, frame: area),
