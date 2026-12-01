@@ -1024,7 +1024,11 @@ private final class Calls {
         fixture.project.camera = Self.placedInTheMiddle
         let editor = try await open(fixture)
         defer { editor.close() }
+        // CI's 1× screen gave a preview small enough that a 5% pull stayed under the 3 pt drag threshold (run 46543980955).
+        editor.window.setContentSize(CGSize(width: 1200, height: 900))
+        editor.window.contentView?.layoutSubtreeIfNeeded()
         let rect = try #require(editor.interaction.cameraRect())
+        #expect(rect.width * 0.05 > 2 * PreviewInteractionView.dragThreshold, "\(rect)")
         let grab = CGPoint(x: rect.maxX - 4, y: rect.midY)
         let pulled = CGPoint(x: rect.midX + (grab.x - rect.midX) * 0.95, y: rect.midY)
 
