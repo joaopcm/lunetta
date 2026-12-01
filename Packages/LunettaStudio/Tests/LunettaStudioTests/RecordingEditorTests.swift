@@ -1042,7 +1042,7 @@ private final class Calls {
     @Test func resizingWithoutCommandKeepsTheCentre() async throws {
         var fixture = try await Fixture.make()
         defer { fixture.remove() }
-        fixture.project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.3, y: 0.3), height: 0.45), shape: .roundedRectangle, border: true)
+        fixture.project.camera = CameraLayout(placement: CameraPlacement(center: CGPoint(x: 0.3, y: 0.3), height: 0.45), shape: .circle, border: true)
         let editor = try await open(fixture)
         defer { editor.close() }
         editor.window.setContentSize(CGSize(width: 1200, height: 900))
