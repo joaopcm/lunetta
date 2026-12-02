@@ -22,7 +22,7 @@ public struct CompressionResult: Sendable, Equatable {
 
 /// Shrinks a saved capture in place, as hard as `level` says. A PNG screenshot becomes an indexed PNG; a recording is
 /// encoded again in its own codec, without the real-time deadline it was recorded under. A copy no smaller than the
-/// original is thrown away. JPEG and WebP screenshots are already lossy, and a palette would only band them further.
+/// original is thrown away. JPEG and WebP screenshots are already compressed, and a palette would only band a JPEG further.
 public enum CaptureCompressor {
     /// 64: on 16 real screenshots (6.57 MB as saved), 1.45 MB against 1.99 MB at 256 colors, 0.23 levels off on
     /// average or less, 1.82 on the one full of photos. 32 colors put that one 2.97 levels off.

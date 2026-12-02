@@ -1,6 +1,5 @@
 import AppKit
 import ImageIO
-import LunettaCapture
 import LunettaCore
 import SwiftUI
 
@@ -12,7 +11,7 @@ struct CaptureSettingsView: View {
             Section("Output") {
                 Picker(selection: $settings.captureFileFormat) {
                     ForEach(CaptureFileFormat.allCases, id: \.self) { format in
-                        Text(format.name).tag(format).disabled(!Self.writableFormats.contains(format))
+                        Text(format.name).tag(format)
                     }
                 } label: {
                     Text("File format")
@@ -72,13 +71,11 @@ struct CaptureSettingsView: View {
         .frame(width: SettingsLayout.width)
     }
 
-    private static let writableFormats = ImageWriter.writableFormats
-
     static func summary(of format: CaptureFileFormat) -> String {
         switch format {
-        case .png: "Keeps every pixel as captured, so files are the largest. Compress after capture only shrinks PNGs."
+        case .png: "Keeps every pixel as captured. Compress after capture only shrinks PNGs."
         case .jpeg: "Smaller files, but text and sharp edges soften a little. Transparent areas, like the margin around a window capture, turn white."
-        case .webp: "Smaller files that keep transparency. Some older apps can't open them."
+        case .webp: "Keeps every pixel and transparency like PNG, usually in a smaller file. Some older apps can't open it."
         }
     }
 

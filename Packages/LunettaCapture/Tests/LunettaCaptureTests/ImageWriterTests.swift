@@ -26,8 +26,21 @@ import Testing
     #expect(image.width == 30 && image.height == 20)
 }
 
-@Test func everyFormatIsWritableOnThisMac() {
-    #expect(ImageWriter.writableFormats == CaptureFileFormat.allCases)
+@Test func webPKeepsEveryPixel() throws {
+    let image = makeSolidImage(width: 30, height: 20)
+    let data = try ImageWriter.encode(image, as: .webp)
+    let src = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let decoded = try #require(CGImageSourceCreateImageAtIndex(src, 0, nil))
+    let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    #expect(CaptureCompressor.straightRGBA(of: decoded, in: sRGB) == CaptureCompressor.straightRGBA(of: image, in: sRGB))
+}
+
+@Test func webPPastItsSizeLimitFailsNamingTheLimitAndTheSize() throws {
+    let error = try #require(throws: CaptureError.self) { try ImageWriter.encode(makeSolidImage(width: 1, height: 16_384), as: .webp, path: "/tmp/x.webp") }
+    #expect(error == .writeFailed(
+        path: "/tmp/x.webp",
+        underlying: "WebP holds at most 16383 × 16383 pixels and this screenshot is 1 × 16384. Pick PNG or JPEG in Settings > Capture"
+    ))
 }
 
 @Test func jpegFillsTransparencyWithWhite() throws {

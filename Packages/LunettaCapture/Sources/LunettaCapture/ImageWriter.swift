@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import LunettaCore
+import libwebp
 import UniformTypeIdentifiers
 
 public enum ImageWriter {
@@ -25,21 +26,48 @@ public enum ImageWriter {
     }
 
     public static func encode(_ image: CGImage, as format: CaptureFileFormat, path: String = "") throws -> Data {
+        switch format {
+        case .png: try imageIO(image, as: format, path: path)
+        case .jpeg: try imageIO(try opaque(image, path: path), as: format, path: path)
+        case .webp: try losslessWebP(image, path: path)
+        }
+    }
+
+    private static func imageIO(_ image: CGImage, as format: CaptureFileFormat, path: String) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, format.type.identifier as CFString, 1, nil) else {
-            throw CaptureError.writeFailed(path: path, underlying: "ImageIO on this Mac can't write \(format.name)")
+            throw CaptureError.writeFailed(path: path, underlying: "ImageIO could not create a \(format.name) encoder")
         }
-        CGImageDestinationAddImage(destination, format == .jpeg ? try opaque(image, path: path) : image, nil)
+        CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else {
             throw CaptureError.writeFailed(path: path, underlying: "ImageIO could not encode the image as \(format.name)")
         }
         return data as Data
     }
 
-    /// What ImageIO on this Mac can write, read from ImageIO itself rather than assumed per macOS version.
-    public static var writableFormats: [CaptureFileFormat] {
-        let identifiers = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
-        return CaptureFileFormat.allCases.filter { identifiers.contains($0.type.identifier) }
+    /// libwebp, because ImageIO only reads WebP: on macOS 26 it refuses with "unsupported output file format
+    /// 'org.webmproject.webp'" (ci run 46884692072, #179). Lossless, so text stays as sharp as in a PNG. libwebp's simple
+    /// API embeds no color profile, so the pixels go in as sRGB.
+    static func losslessWebP(_ image: CGImage, path: String) throws -> Data {
+        let limit = Int(WEBP_MAX_DIMENSION)
+        guard image.width <= limit, image.height <= limit else {
+            throw CaptureError.writeFailed(
+                path: path,
+                underlying: "WebP holds at most \(limit) × \(limit) pixels and this screenshot is \(image.width) × \(image.height). Pick PNG or JPEG in Settings > Capture"
+            )
+        }
+        guard let rgba = CaptureCompressor.straightRGBA(of: image, in: CGColorSpace(name: CGColorSpace.sRGB)!) else {
+            throw CaptureError.writeFailed(path: path, underlying: "Core Graphics couldn't draw the \(image.width) × \(image.height) screenshot")
+        }
+        var output: UnsafeMutablePointer<UInt8>?
+        defer { WebPFree(output) }
+        let size = rgba.withUnsafeBufferPointer {
+            WebPEncodeLosslessRGBA($0.baseAddress, Int32(image.width), Int32(image.height), Int32(image.width * 4), &output)
+        }
+        guard size > 0, let output else {
+            throw CaptureError.writeFailed(path: path, underlying: "libwebp could not encode the \(image.width) × \(image.height) screenshot")
+        }
+        return Data(bytes: output, count: size)
     }
 
     /// JPEG has no alpha channel, so a window capture's transparent margin would come out black. White is what a page
