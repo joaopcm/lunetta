@@ -41,7 +41,6 @@ final class AnnotationRenderCache {
 @MainActor
 public enum AnnotationRenderer {
     static let highlightAlpha: CGFloat = 0.45
-    static let spotlightShade: CGFloat = 0.5
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let boldLineHeightRatio: CGFloat = {
         let reference: CGFloat = 100
@@ -90,13 +89,13 @@ public enum AnnotationRenderer {
         visibleRect: CGRect? = nil,
         cache: AnnotationRenderCache? = nil
     ) {
-        let spotlights = annotations.filter { $0.kind == .spotlight }.map(\.bounds)
+        let spotlights = annotations.filter { $0.kind.shade != nil }.map(\.bounds)
         var isDimmed = false
         for annotation in annotations {
-            if annotation.kind == .spotlight {
+            if let shade = annotation.kind.shade {
                 if !isDimmed {
                     isDimmed = true
-                    dim(CGRect(x: 0, y: 0, width: base.width, height: base.height), except: spotlights, in: context)
+                    dim(CGRect(x: 0, y: 0, width: base.width, height: base.height), by: shade, except: spotlights, in: context)
                 }
                 continue
             }
@@ -112,11 +111,11 @@ public enum AnnotationRenderer {
 
     /// Every spotlight cuts its hole in one shared shade, laid at the first spotlight's place in the stack:
     /// what's under it dims with the image, what's above stays bright, and overlapping spotlights never darken twice.
-    private static func dim(_ image: CGRect, except spotlights: [CGRect], in context: CGContext) {
+    private static func dim(_ image: CGRect, by shade: CGFloat, except spotlights: [CGRect], in context: CGContext) {
         context.saveGState()
         context.clip(to: image)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
-        context.setFillColor(CGColor(gray: 0, alpha: spotlightShade))
+        context.setFillColor(CGColor(gray: 0, alpha: shade))
         context.fill(image)
         context.setBlendMode(.clear)
         context.fill(spotlights)

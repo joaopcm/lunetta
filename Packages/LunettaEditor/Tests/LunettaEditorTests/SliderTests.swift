@@ -5,19 +5,19 @@ import Testing
 @MainActor
 struct SliderTests {
     @Test func eachThirdOfTheSliderDoublesTheSize() {
-        let sizes = [0, 1.0 / 3, 2.0 / 3, 1].map { SliderScale.obscuring.size(at: $0, pixelsPerPoint: 2) }
+        let sizes = [0, 1.0 / 3, 2.0 / 3, 1].map { SliderScale.obscuring.value(at: $0, pixelsPerPoint: 2) }
         for (size, expected) in zip(sizes, [12, 24, 48, 96] as [CGFloat]) {
             #expect(abs(size - expected) < 0.001, "\(size) px, expected \(expected)")
         }
         for level in [0, 0.25, 1.0 / 3, 0.9, 1] {
-            let size = SliderScale.obscuring.size(at: level, pixelsPerPoint: 2)
+            let size = SliderScale.obscuring.value(at: level, pixelsPerPoint: 2)
             #expect(abs(SliderScale.obscuring.level(of: size, pixelsPerPoint: 2) - level) < 0.0001)
         }
     }
 
     /// The fixed size before the slider: 4 of the canvas's 3 pt strokes.
     @Test func theStandardIntensityKeepsTheOldSize() {
-        #expect(abs(SliderScale.obscuring.size(at: SliderScale.obscuring.standard, pixelsPerPoint: 2) - 3 * 2 * 4) < 0.001)
+        #expect(abs(SliderScale.obscuring.value(at: SliderScale.obscuring.standard, pixelsPerPoint: 2) - 3 * 2 * 4) < 0.001)
     }
 
     @Test(arguments: [
@@ -38,7 +38,7 @@ struct SliderTests {
         let document = AnnotationDocument(base: stripedImage(width: 200, height: 100))
         let blur = Annotation(kind: .blur(sigma: 12), start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80), lineWidth: 3)
         document.add(blur)
-        document.setSliderSize(blur.id, 30)
+        document.setSliderValue(blur.id, 30)
         #expect(document.annotation(blur.id)?.kind == .blur(sigma: 30))
         #expect(document.undoManager.undoActionName == "Change Blur Intensity")
         document.undoManager.undo()
@@ -70,7 +70,7 @@ struct SliderTests {
         harness.canvas.setSliderLevel(1, committing: true)
         harness.drag(from: CGPoint(x: 20, y: 20), to: CGPoint(x: 80, y: 80))
         let drawn = try #require(harness.document.annotations.first)
-        #expect(drawn.kind == .blur(sigma: SliderScale.obscuring.size(at: 1, pixelsPerPoint: 1)))
+        #expect(drawn.kind == .blur(sigma: SliderScale.obscuring.value(at: 1, pixelsPerPoint: 1)))
     }
 
     @Test func aSliderDragShowsOnTheCanvasAndLandsAsOneUndoStep() throws {
@@ -85,7 +85,7 @@ struct SliderTests {
         harness.canvas.setSliderLevel(1, committing: false)
         #expect(harness.document.annotation(blur.id)?.kind == .blur(sigma: 12), "a drag in progress wrote to the document")
         harness.canvas.setSliderLevel(1, committing: true)
-        #expect(harness.document.annotation(blur.id)?.kind == .blur(sigma: SliderScale.obscuring.size(at: 1, pixelsPerPoint: 1)))
+        #expect(harness.document.annotation(blur.id)?.kind == .blur(sigma: SliderScale.obscuring.value(at: 1, pixelsPerPoint: 1)))
         #expect(harness.document.undoManager.undoActionName == "Change Blur Intensity")
         harness.document.undoManager.undo()
         #expect(harness.document.annotation(blur.id)?.kind == .blur(sigma: 12))
@@ -93,7 +93,7 @@ struct SliderTests {
 
     @Test func aSelectedPixelateIsLeftAloneWhileTheBlurToolIsOn() throws {
         let harness = CanvasHarness()
-        let block = SliderScale.obscuring.size(at: 1, pixelsPerPoint: 1)
+        let block = SliderScale.obscuring.value(at: 1, pixelsPerPoint: 1)
         let pixelate = Annotation(kind: .pixelate(block: block), start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80), lineWidth: 3)
         harness.document.add(pixelate)
         harness.canvas.tool = .select
@@ -109,12 +109,12 @@ struct SliderTests {
     }
 
     @Test func eachHalfOfTheThicknessSliderTriplesTheArrow() {
-        let widths = [0, 0.5, 1].map { SliderScale.arrowThickness.size(at: $0, pixelsPerPoint: 2) }
+        let widths = [0, 0.5, 1].map { SliderScale.arrowThickness.value(at: $0, pixelsPerPoint: 2) }
         for (width, expected) in zip(widths, [4, 12, 36] as [CGFloat]) {
             #expect(abs(width - expected) < 0.001, "\(width) px, expected \(expected)")
         }
         for level in [0, 0.25, 0.5, 0.9, 1] {
-            let width = SliderScale.arrowThickness.size(at: level, pixelsPerPoint: 2)
+            let width = SliderScale.arrowThickness.value(at: level, pixelsPerPoint: 2)
             #expect(abs(SliderScale.arrowThickness.level(of: width, pixelsPerPoint: 2) - level) < 0.0001)
         }
     }
@@ -133,7 +133,7 @@ struct SliderTests {
         let document = AnnotationDocument(base: stripedImage(width: 200, height: 100))
         let arrow = Annotation(kind: .arrow, start: CGPoint(x: 20, y: 50), end: CGPoint(x: 180, y: 50), lineWidth: 6)
         document.add(arrow)
-        document.setSliderSize(arrow.id, 18)
+        document.setSliderValue(arrow.id, 18)
         #expect(document.annotation(arrow.id)?.lineWidth == 18)
         #expect(document.undoManager.undoActionName == "Change Arrow Thickness")
         document.undoManager.undo()
@@ -147,7 +147,7 @@ struct SliderTests {
         #expect(!harness.document.undoManager.canUndo, "a thickness for the next arrow isn't an edit")
         harness.drag(from: CGPoint(x: 20, y: 50), to: CGPoint(x: 180, y: 50))
         let drawn = try #require(harness.document.annotations.first)
-        #expect(drawn.lineWidth == SliderScale.arrowThickness.size(at: 1, pixelsPerPoint: 1))
+        #expect(drawn.lineWidth == SliderScale.arrowThickness.value(at: 1, pixelsPerPoint: 1))
     }
 
     @Test func aThicknessDragShowsOnTheCanvasAndLandsAsOneUndoStep() throws {
@@ -164,7 +164,7 @@ struct SliderTests {
         harness.canvas.setSliderLevel(0.8, committing: false)
         #expect(harness.document.annotation(arrow.id)?.lineWidth == 6, "a drag in progress wrote to the document")
         harness.canvas.setSliderLevel(1, committing: true)
-        #expect(harness.document.annotation(arrow.id)?.lineWidth == SliderScale.arrowThickness.size(at: 1, pixelsPerPoint: 1))
+        #expect(harness.document.annotation(arrow.id)?.lineWidth == SliderScale.arrowThickness.value(at: 1, pixelsPerPoint: 1))
         #expect(harness.document.undoManager.undoActionName == "Change Arrow Thickness")
         harness.document.undoManager.undo()
         #expect(harness.document.annotation(arrow.id)?.lineWidth == 6)
@@ -196,13 +196,20 @@ struct SliderTests {
         #expect(intensity.slider.accessibilityLabel() == "Blur intensity")
         editor.canvas.tool = .pixelate
         #expect(intensity.slider.accessibilityLabel() == "Pixelate intensity")
+        let overlay = editor.overlayDrawer
+        #expect(!overlay.isOpen && overlay.slider.isHidden)
+        editor.canvas.tool = .spotlight
+        #expect(overlay.isOpen && !overlay.slider.isHidden)
+        #expect(overlay.slider.accessibilityLabel() == "Spotlight overlay")
+        #expect(!intensity.isOpen && intensity.slider.isHidden)
         editor.canvas.tool = .rectangle
         #expect(!thickness.isOpen && thickness.slider.isHidden)
+        #expect(!overlay.isOpen && overlay.slider.isHidden)
         #expect(!intensity.isOpen && intensity.slider.isHidden)
     }
 
     /// 200×100 px opens the editor at its minimum content size.
-    @Test(arguments: [EditorCanvas.Tool.arrow, .blur])
+    @Test(arguments: [EditorCanvas.Tool.arrow, .spotlight, .blur])
     func anOpenSliderFitsTheSmallestWindow(tool: EditorCanvas.Tool) throws {
         let editor = makeEditor(width: 200, height: 100)
         let content = try #require(editor.window.contentView)
@@ -213,7 +220,11 @@ struct SliderTests {
             content.bounds.width == minimum,
             "the open dock (\(editor.dock.fittingSize.width) pt) grew a \(minimum) pt window to \(content.bounds.width) pt"
         )
-        let drawer = tool == .arrow ? editor.thicknessDrawer : editor.intensityDrawer
+        let drawer = switch tool {
+        case .arrow: editor.thicknessDrawer
+        case .spotlight: editor.overlayDrawer
+        default: editor.intensityDrawer
+        }
         let dock = editor.dock.convert(editor.dock.bounds, to: nil)
         let slider = drawer.slider.convert(drawer.slider.bounds, to: nil)
         #expect(dock.minX >= 16 && dock.maxX <= content.bounds.width - 16, "open dock \(dock) spills out of a \(content.bounds.width) pt window")
@@ -225,6 +236,10 @@ struct SliderTests {
         (.select, .blur),
         (.arrow, .pixelate),
         (.blur, .arrow),
+        (.rectangle, .spotlight),
+        (.arrow, .spotlight),
+        (.spotlight, .blur),
+        (.spotlight, .pixelate),
     ])
     func openingASliderLeavesTheButtonThatOpenedItInPlace(from: EditorCanvas.Tool, to: EditorCanvas.Tool) throws {
         let editor = makeEditor(width: 2400, height: 800)

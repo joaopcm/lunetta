@@ -64,10 +64,15 @@ public final class AnnotationDocument {
         }
     }
 
-    public func setSliderSize(_ id: UUID, _ size: CGFloat) {
-        guard let current = annotation(id), current.sliderSize != nil else { return }
-        let quantity = current.kind == .arrow ? "Thickness" : "Intensity"
-        update(id, actionName: "Change \(current.kind.name) \(quantity)") { $0.withSliderSize(size) }
+    public func setSliderValue(_ id: UUID, _ value: CGFloat) {
+        guard let current = annotation(id), current.sliderValue != nil else { return }
+        commit(annotations(settingSliderValue: value, of: id), crop: crop, actionName: "Change \(current.kind.name) \(current.kind.sliderQuantity)")
+    }
+
+    /// Every spotlight cuts its hole in one shared shade, so setting one spotlight's shade sets them all.
+    func annotations(settingSliderValue value: CGFloat, of id: UUID) -> [Annotation] {
+        let isShade = annotation(id)?.kind.shade != nil
+        return annotations.map { $0.id == id || (isShade && $0.kind.shade != nil) ? $0.withSliderValue(value) : $0 }
     }
 
     public func delete(_ id: UUID) {
@@ -116,6 +121,14 @@ extension Annotation.Kind {
         case .blur: "Blur"
         case .pixelate: "Pixelate"
         case .spotlight: "Spotlight"
+        }
+    }
+
+    var sliderQuantity: String {
+        switch self {
+        case .arrow: "Thickness"
+        case .spotlight: "Overlay"
+        case .blur, .pixelate, .rectangle, .text, .highlighter: "Intensity"
         }
     }
 }
