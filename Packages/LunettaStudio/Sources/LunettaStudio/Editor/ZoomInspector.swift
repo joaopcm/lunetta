@@ -4,8 +4,6 @@ import LunettaUI
 
 final class ZoomInspector: NSView {
     static let width: CGFloat = 220
-    private static let padding: CGFloat = 12
-    private static let cornerRadius: CGFloat = 16
     private static let follows: [(title: String, follow: ZoomFollow)] = [("Locked, then pans", .lockedThenPans), ("Locked", .locked)]
 
     var onLevel: (Double) -> Void = { _ in }
@@ -33,7 +31,8 @@ final class ZoomInspector: NSView {
         levelSlider.setAccessibilityLabel("Zoom level")
         levelSlider.onTrackingBegan = { [weak self] in self?.onGestureBegan() }
         levelSlider.onTrackingEnded = { [weak self] in self?.onGestureEnded() }
-        levelLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        levelLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        levelLabel.textColor = .secondaryLabelColor
         levelLabel.alignment = .right
         followPopUp.addItems(withTitles: Self.follows.map(\.title))
         followPopUp.controlSize = .small
@@ -49,27 +48,12 @@ final class ZoomInspector: NSView {
         losslessTick.toolTip = "Up to \(ZoomLaneView.label(for: (headroom * 100).rounded(.down) / 100)) stays sharp"
         levelSlider.addSubview(losslessTick)
 
-        let title = NSTextField(labelWithString: "Zoom")
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let levelRow = NSStackView(views: [levelSlider, levelLabel])
-        levelLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        let stack = NSStackView(views: [title, levelRow, followPopUp, applyToAllButton])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: Self.padding, left: Self.padding, bottom: Self.padding, right: Self.padding)
-        levelRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.padding).isActive = true
-        followPopUp.widthAnchor.constraint(equalTo: levelRow.widthAnchor).isActive = true
-        let surface = Glass.surface(holding: stack, cornerRadius: Self.cornerRadius, blending: .withinWindow)
-        surface.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(surface)
-        NSLayoutConstraint.activate([
-            surface.leadingAnchor.constraint(equalTo: leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: trailingAnchor),
-            surface.topAnchor.constraint(equalTo: topAnchor),
-            surface.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: Self.width),
-        ])
+        InspectorForm.install([
+            InspectorForm.header("Zoom", trailing: levelLabel),
+            InspectorForm.row("Level", levelSlider),
+            InspectorForm.row("Follow", followPopUp),
+            InspectorForm.trailing(applyToAllButton),
+        ], in: self, width: Self.width)
     }
 
     @available(*, unavailable)
