@@ -219,6 +219,10 @@ final class ThumbnailPresenter {
         item.view.onPointerChange = { [weak self] in self?.refreshHover() }
         item.view.onResize = { [weak self] change in self?.resize(change) }
         item.view.onDragOut = { [weak self] inProgress in self?.setDraggingOut(inProgress) }
+        item.view.pileToDrag = { [weak self, weak item] in
+            guard let self, let item else { return [] }
+            return self.pileToDrag(on: item.screen).map(\.view)
+        }
         item.view.onSwipeAway = { [weak self, weak item] edge in
             guard let self, let item else { return }
             self.remove(item, leaving: edge)
@@ -475,6 +479,11 @@ final class ThumbnailPresenter {
         return start + (abs(horizontal) > abs(vertical) ? horizontal : vertical)
     }
 
+    /// Oldest first, so the files land in the order they were captured. Cards still rendering stay behind.
+    private func pileToDrag(on screen: NSScreen) -> [ThumbnailItem] {
+        items.reversed().filter { $0.screen == screen && $0.view.isFileReady }
+    }
+
     func setDraggingOut(_ inProgress: Bool) {
         isDraggingOut = inProgress
         refreshHover()
@@ -497,6 +506,7 @@ final class ThumbnailPresenter {
         handle(action, for: items[index])
     }
     var urls: [URL] { items.map(\.url) }
+    func urlsDraggedWithPile(ofCardAt index: Int) -> [URL] { pileToDrag(on: items[index].screen).map(\.url) }
     var frames: [CGRect?] { items.map(\.targetFrame) }
 
     private func screensChanged() {
@@ -917,6 +927,7 @@ final class ThumbnailView: NSView, NSDraggingSource {
     var onPointerChange: (() -> Void)?
     var onResize: ((Resize) -> Void)?
     var onDragOut: ((_ inProgress: Bool) -> Void)?
+    var pileToDrag: (() -> [ThumbnailView])?
     var onSwipeAway: ((ThumbnailPresenter.Edge) -> Void)?
 
     private let url: URL
@@ -942,9 +953,10 @@ final class ThumbnailView: NSView, NSDraggingSource {
     private lazy var compressionStatus = Glass.capsule(holding: compressionContent)
     private var compressionStatusHide: Task<Void, Never>?
     private var mouseDownPoint: CGPoint?
+    private var cardsBeingDragged: [ThumbnailView] = []
     private var mouseDownScreenPoint: CGPoint?
     private var isResizing = false
-    /// The drag started on a resize edge; elsewhere a drag drops the file (single card) or does nothing (pile).
+    /// The drag started on a resize edge; elsewhere a drag drops the file (single card) or every file in the pile.
     private var isEdgeDrag = false
     var corner: OverlayCorner = .bottomRight
     /// The 5 pt glass rim plus a little of the image: wide enough to grab, narrow enough not to block drag-out.
@@ -970,7 +982,7 @@ final class ThumbnailView: NSView, NSDraggingSource {
         didSet {
             guard isStacked != oldValue else { return }
             updateControls()
-            toolTip = isStacked ? "Click to expand" : nil
+            toolTip = isStacked ? "Click to expand, drag to drop them all" : nil
         }
     }
 
@@ -1077,7 +1089,7 @@ final class ThumbnailView: NSView, NSDraggingSource {
             guard stackCount != oldValue else { return }
             badgeLabel.stringValue = stackCount.map(String.init) ?? ""
             badge.isHidden = stackCount == nil
-            setAccessibilityHelp(stackCount.map { "\($0) screenshots, click to expand" })
+            setAccessibilityHelp(stackCount.map { "\($0) screenshots, click to expand, drag to drop them all" })
         }
     }
 
@@ -1370,22 +1382,28 @@ final class ThumbnailView: NSView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        // Resizing happens only from the edges (the cursor says so); elsewhere a pile expands on click
-        // and a single card drags its file out.
+        // Resizing happens only from the edges (the cursor says so); elsewhere a card drags its file out
+        // and a pile drags all of its files.
         if isEdgeDrag, mouseDownPoint != nil, let translation = dragTranslation() {
             guard isResizing || hypot(translation.width, translation.height) > Self.dragThreshold else { return }
             isResizing = true
             onResize?(.drag(translation: translation, ended: false))
             return
         }
-        guard let start = mouseDownPoint, !isStacked, isFileReady else { return }
+        guard let start = mouseDownPoint else { return }
         let p = event.locationInWindow
         guard hypot(p.x - start.x, p.y - start.y) > Self.dragThreshold else { return }
+        let cards = isStacked ? (pileToDrag?() ?? []) : (isFileReady ? [self] : [])
+        guard !cards.isEmpty else { return }
         mouseDownPoint = nil
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-        item.setDraggingFrame(bounds, contents: thumbnail)
+        cardsBeingDragged = cards
+        let items = cards.map { card in
+            let item = NSDraggingItem(pasteboardWriter: card.url as NSURL)
+            item.setDraggingFrame(bounds, contents: card.thumbnail)
+            return item
+        }
         onDragOut?(true)
-        beginDraggingSession(with: [item], event: event, source: self)
+        beginDraggingSession(with: items, event: event, source: self).draggingFormation = .pile
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -1424,7 +1442,10 @@ final class ThumbnailView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         onDragOut?(false)
-        if operation != [] { onAction?(.dropped) }
+        let dropped = cardsBeingDragged
+        cardsBeingDragged = []
+        guard operation != [] else { return }
+        dropped.forEach { $0.onAction?(.dropped) }
     }
 }
 
