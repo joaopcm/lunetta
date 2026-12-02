@@ -121,3 +121,16 @@ import Testing
     await settingsChangeApplied()
     #expect(presenter.frames.first == before)
 }
+
+@MainActor @Test func draggingThePileTakesEveryScreenshotInCaptureOrder() throws {
+    let screen = try #require(NSScreen.main)
+    let settings = LunettaSettings(store: Defaults(), defaultSaveFolder: FileManager.default.temporaryDirectory)
+    let presenter = ThumbnailPresenter(settings: settings, upload: noUpload, onUploaded: { _, _, _, _ in }, pointerLocation: { CGPoint(x: screen.frame.midX, y: screen.frame.midY) })
+    let files = try (0..<4).map { _ in try writePNG() }
+    defer { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+
+    files.forEach(presenter.show)
+
+    #expect(presenter.urlsDraggedWithPile(ofCardAt: 0) == files)
+    #expect(presenter.urlsDraggedWithPile(ofCardAt: 3) == files)
+}
