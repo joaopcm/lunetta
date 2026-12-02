@@ -127,7 +127,7 @@ typealias PendingCompression = Task<CompressionResult?, any Error>
 
 private struct SavedScreenshot: Sendable {
     let url: URL
-    let png: Data
+    let data: Data
     let compression: PendingCompression?
 }
 
@@ -261,7 +261,7 @@ final class CaptureCoordinator {
     private let fileExists: (URL) -> Bool
     private let pointerLocation: @MainActor () -> CGPoint
     private let copyToClipboard: @MainActor (URL, Data) throws -> Void
-    private let writePNG: @Sendable (CGImage, URL) async throws -> Data
+    private let writeImage: @Sendable (CGImage, URL) async throws -> Data
     private let compress: @Sendable (URL, CompressionLevel) async throws -> CompressionResult?
     private let playShutterSound: @MainActor () -> Void
     private let onSaved: @MainActor (URL, _ thumbnail: CGImage?, PendingCompression?) -> Void
@@ -294,8 +294,8 @@ final class CaptureCoordinator {
         now: @escaping () -> Date = Date.init,
         fileExists: @escaping (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
         pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
-        copyToClipboard: @escaping @MainActor (URL, Data) throws -> Void = { url, data in try NSPasteboard.general.copyPNGData(data, fileURL: url) },
-        writePNG: @escaping @Sendable (CGImage, URL) async throws -> Data = CaptureCoordinator.writePNG,
+        copyToClipboard: @escaping @MainActor (URL, Data) throws -> Void = { url, data in try NSPasteboard.general.copyImageData(data, fileURL: url) },
+        writeImage: @escaping @Sendable (CGImage, URL) async throws -> Data = CaptureCoordinator.writeImage,
         compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = CaptureCompressor.compress,
         playShutterSound: @escaping @MainActor () -> Void = {},
         onSaved: @escaping @MainActor (URL, _ thumbnail: CGImage?, PendingCompression?) -> Void = { _, _, _ in },
@@ -319,7 +319,7 @@ final class CaptureCoordinator {
         self.fileExists = fileExists
         self.pointerLocation = pointerLocation
         self.copyToClipboard = copyToClipboard
-        self.writePNG = writePNG
+        self.writeImage = writeImage
         self.compress = compress
         self.playShutterSound = playShutterSound
         self.onSaved = onSaved
@@ -832,17 +832,18 @@ final class CaptureCoordinator {
     }
 
     private func save(_ image: CGImage) async throws -> SavedScreenshot {
-        let url = nextFileURL(ext: "png")
+        let format = settings.captureFileFormat
+        let url = nextFileURL(ext: format.fileExtension)
         let maxThumbnailPixels = self.maxThumbnailPixels
-        let writePNG = writePNG
-        let (pngData, thumbnail) = try await Task.detached(priority: .userInitiated) {
-            let data = try await writePNG(image, url)
+        let writeImage = writeImage
+        let (data, thumbnail) = try await Task.detached(priority: .userInitiated) {
+            let data = try await writeImage(image, url)
             let thumb = ThumbnailDownsampler.downsample(image, maxPixelSize: maxThumbnailPixels)
             return (data, thumb)
         }.value
-        let compression = compressIfOn(url)
+        let compression = format == .png ? compressIfOn(url) : nil
         onSaved(url, thumbnail, compression)
-        return SavedScreenshot(url: url, png: pngData, compression: compression)
+        return SavedScreenshot(url: url, data: data, compression: compression)
     }
 
     private func compressIfOn(_ url: URL) -> PendingCompression? {
@@ -873,15 +874,15 @@ final class CaptureCoordinator {
     /// The saved bytes unless compression replaced the file. A compression that failed left the file as saved, and its
     /// card reports the failure.
     private func bytesAfterCompression(_ saved: SavedScreenshot) async throws -> Data {
-        guard let compression = saved.compression else { return saved.png }
+        guard let compression = saved.compression else { return saved.data }
         let outcome = await compression.result
-        guard case .success(.some) = outcome else { return saved.png }
+        guard case .success(.some) = outcome else { return saved.data }
         return try Data(contentsOf: saved.url)
     }
 
-    nonisolated static func writePNG(_ image: CGImage, to url: URL) throws -> Data {
-        let data = try PNGWriter.encode(image, path: url.path)
-        try PNGWriter.write(data, to: url)
+    nonisolated static func writeImage(_ image: CGImage, to url: URL) throws -> Data {
+        let data = try ImageWriter.encode(image, for: url)
+        try ImageWriter.write(data, to: url)
         return data
     }
 

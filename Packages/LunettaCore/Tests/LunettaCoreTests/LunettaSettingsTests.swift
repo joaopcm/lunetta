@@ -213,6 +213,27 @@ private final class ChangeFlag: @unchecked Sendable {
     #expect(changeIsSeen(\.compressionLevel, becomes: .low))
 }
 
+@MainActor @Test func captureFileFormatDefaultsToPNGRoundTripsAndIgnoresUnknownValues() {
+    let store = MemoryStore()
+    #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).captureFileFormat == .png)
+    LunettaSettings(store: store, defaultSaveFolder: desktop).captureFileFormat = .webp
+    #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).captureFileFormat == .webp)
+    store.set("gif", forKey: "captureFileFormat")
+    #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).captureFileFormat == .png)
+    #expect(changeIsSeen(\.captureFileFormat, becomes: .jpeg))
+}
+
+@Test(arguments: CaptureFileFormat.allCases) func captureFileFormatIsFoundAgainByItsExtension(format: CaptureFileFormat) {
+    #expect(CaptureFileFormat(fileExtension: format.fileExtension) == format)
+    #expect(CaptureFileFormat(fileExtension: format.fileExtension.uppercased()) == format)
+}
+
+@Test func jpegExtensionIsJPEGAndUnknownExtensionsAreNothing() {
+    #expect(CaptureFileFormat(fileExtension: "jpeg") == .jpeg)
+    #expect(CaptureFileFormat(fileExtension: "gif") == nil)
+    #expect(CaptureFileFormat(fileExtension: "") == nil)
+}
+
 @MainActor @Test func pickerPromptExplainedDefaultsOffAndRoundTrips() {
     let store = MemoryStore()
     #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).pickerPromptExplained == false)

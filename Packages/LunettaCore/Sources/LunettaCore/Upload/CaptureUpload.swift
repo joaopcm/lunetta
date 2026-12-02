@@ -116,6 +116,8 @@ extension S3Client {
     private static func contentType(forExtension ext: String) -> String {
         switch ext {
         case "png": "image/png"
+        case "jpg", "jpeg": "image/jpeg"
+        case "webp": "image/webp"
         case "mp4": "video/mp4"
         default: "application/octet-stream"
         }

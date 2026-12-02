@@ -20,18 +20,21 @@ public struct CompressionResult: Sendable, Equatable {
     }
 }
 
-/// Shrinks a saved capture in place, as hard as `level` says. A screenshot becomes an indexed PNG; a recording is
+/// Shrinks a saved capture in place, as hard as `level` says. A PNG screenshot becomes an indexed PNG; a recording is
 /// encoded again in its own codec, without the real-time deadline it was recorded under. A copy no smaller than the
-/// original is thrown away.
+/// original is thrown away. JPEG and WebP screenshots are already lossy, and a palette would only band them further.
 public enum CaptureCompressor {
     /// 64: on 16 real screenshots (6.57 MB as saved), 1.45 MB against 1.99 MB at 256 colors, 0.23 levels off on
     /// average or less, 1.82 on the one full of photos. 32 colors put that one 2.97 levels off.
     static let highPaletteColors = 64
 
-    /// nil when the compressed copy came out no smaller, or `level` keeps the capture as it is, so the original stays.
+    /// nil when the compressed copy came out no smaller, or `level` or the file's format keeps the capture as it is, so
+    /// the original stays.
     public static func compress(_ url: URL, level: CompressionLevel) async throws -> CompressionResult? {
-        let isRecording = UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
+        let type = UTType(filenameExtension: url.pathExtension)
+        let isRecording = type?.conforms(to: .movie) == true
         if isRecording, level == .low { return nil }
+        if !isRecording, type?.conforms(to: .png) != true { return nil }
         do {
             let files = FileManager.default
             let scratch = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
