@@ -432,6 +432,8 @@ private final class FakeSelector: Selecting {
     let result: SelectionResult
     private(set) var selectionCount = 0
     private(set) var frozenDisplayIDs: [UInt32] = []
+    private(set) var snapStartSensitivity: Int?
+    var snapSensitivityChanges: [Int] = []
     var whileSelecting: (@MainActor () async -> Void)?
 
     init(_ result: SelectionResult) { self.result = result }
@@ -439,6 +441,17 @@ private final class FakeSelector: Selecting {
     func selectArea(frozen: [FrozenDisplay]) async throws -> SelectionResult {
         selectionCount += 1
         frozenDisplayIDs = frozen.map(\.display.id).sorted()
+        await whileSelecting?()
+        return result
+    }
+
+    func selectObject(frozen: [FrozenDisplay], sensitivity: Int, onSensitivity: @escaping @MainActor (Int) -> Void) async throws -> SelectionResult {
+        selectionCount += 1
+        frozenDisplayIDs = frozen.map(\.display.id).sorted()
+        snapStartSensitivity = sensitivity
+        for change in snapSensitivityChanges {
+            onSensitivity(change)
+        }
         await whileSelecting?()
         return result
     }
@@ -730,7 +743,7 @@ func eachScreenshotPlaysTheShutterOnce(mode: CaptureMode, selection: SelectionRe
     #expect(try harness.savedFiles().isEmpty)
 }
 
-@MainActor @Test(arguments: [CaptureMode.area, .window, .fullScreen])
+@MainActor @Test(arguments: [CaptureMode.area, .window, .fullScreen, .smartSnap])
 func permissionDeniedAlertsBeforeAnyOverlay(mode: CaptureMode) async throws {
     let capturer = FakeCapturer(permissionGranted: false)
     let harness = try Harness(capturer: capturer, selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)))
@@ -1040,6 +1053,32 @@ private struct PasteboardLocked: LocalizedError {
     #expect(await capturer.capturedDisplayIDs.sorted() == [mainDisplay.id, leftDisplay.id])
     #expect(await capturer.areaCaptureCount == 0)
     #expect(image.width == 400 && image.height == 200)
+}
+
+@MainActor @Test func smartSnapFreezesEvenWithFreezeOffAndCropsThePickFromTheGrab() async throws {
+    let capturer = FakeCapturer(displays: [mainDisplay, leftDisplay])
+    let harness = try Harness(capturer: capturer, selection: .area(CGRect(x: 100, y: 782, width: 200, height: 100)))
+    let image = try #require(await harness.coordinator.captureImage(.smartSnap))
+    #expect(harness.selector.frozenDisplayIDs == [mainDisplay.id, leftDisplay.id])
+    #expect(await capturer.areaCaptureCount == 0)
+    #expect(image.width == 400 && image.height == 200)
+}
+
+@MainActor @Test func smartSnapStartsWhereTheKeysLeftOffAndRemembersEachChange() async throws {
+    let harness = try Harness(selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)))
+    harness.settings.smartSnapSensitivity = 6
+    harness.selector.snapSensitivityChanges = [7, 8]
+    await harness.coordinator.run(.smartSnap)
+    #expect(harness.selector.snapStartSensitivity == 6)
+    #expect(harness.settings.smartSnapSensitivity == 8)
+    #expect(try harness.savedFiles().count == 1)
+}
+
+@MainActor @Test func cancelledSmartSnapSavesNothing() async throws {
+    let harness = try Harness(selection: .cancelled)
+    await harness.coordinator.run(.smartSnap)
+    #expect(harness.selector.selectionCount == 1)
+    #expect(try harness.savedFiles().isEmpty)
 }
 
 @MainActor @Test func freezeOffNeverGrabsDisplays() async throws {

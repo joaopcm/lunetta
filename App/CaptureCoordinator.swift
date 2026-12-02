@@ -3,7 +3,7 @@ import LunettaCapture
 import LunettaCore
 
 enum CaptureMode {
-    case area, window, fullScreen, scrolling
+    case area, window, fullScreen, scrolling, smartSnap
 }
 
 enum SelectionResult: Equatable {
@@ -140,6 +140,9 @@ struct FrozenDisplay: Sendable {
 protocol Selecting {
     /// `frozen` is empty for a live overlay; otherwise it holds one grab per display, shown under the selection.
     func selectArea(frozen: [FrozenDisplay]) async throws -> SelectionResult
+    /// Smart Snap: an area, then the object in it that stands out from its background, shown over `frozen`. `sensitivity`
+    /// is where the − and + keys start, and `onSensitivity` hears each change.
+    func selectObject(frozen: [FrozenDisplay], sensitivity: Int, onSensitivity: @escaping @MainActor (Int) -> Void) async throws -> SelectionResult
     func selectWindow(_ windows: Task<[CapturableWindow], any Error>) async throws -> SelectionResult
 }
 
@@ -911,6 +914,17 @@ final class CaptureCoordinator {
             return try await capturer.captureDisplay(display)
         case .scrolling:
             return try await captureScrolling()
+        case .smartSnap:
+            // Always frozen: the object is found in the grab, so what's shown, what's picked and what's saved agree.
+            let frozen = try await freezeDisplays()
+            let settings = settings
+            let picked = try await selector.selectObject(
+                frozen: frozen,
+                sensitivity: settings.smartSnapSensitivity,
+                onSensitivity: { settings.smartSnapSensitivity = $0 }
+            )
+            guard case .area(let rect) = picked else { return nil }
+            return try Self.crop(rect, from: frozen)
         }
     }
 

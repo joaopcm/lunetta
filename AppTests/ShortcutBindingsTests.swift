@@ -20,7 +20,7 @@ import Testing
 
     @Test func everyLunettaShortcutHasTheDocumentedDefault() {
         let defaults = names.map { $0.defaultShortcut.map(ShortcutKeyPress.label) }
-        #expect(defaults == ["⇧⌘2", "⌥⇧⌘4", "⌃⇧⌘2", "⇧⌘1", "⌥⇧⌘2", "⌥⇧⌘5", "⌃⌥⇧⌘5"])
+        #expect(defaults == ["⇧⌘2", "⌥⇧⌘4", "⌃⇧⌘2", "⇧⌘1", "⌥⇧⌘2", "⌃⌥⇧⌘2", "⌥⇧⌘5", "⌃⌥⇧⌘5"])
     }
 
     @Test func captureScrollingFollowsCaptureArea() {

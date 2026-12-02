@@ -15,6 +15,7 @@ final class SelectionOverlayController: Selecting {
     private var pendingClick: CGPoint?
     private var highlightedWindow: WindowTarget?
     private var snapshotTasks: [Task<Void, Never>] = []
+    private var snapping: SnapSession?
     private let showsMagnifier: @MainActor () -> Bool
     private let snapshot: @Sendable (DisplayInfo) async throws -> CGImage
     private let log = Logger(subsystem: "com.joaopcm.lunetta", category: "loupe")
@@ -25,6 +26,18 @@ final class SelectionOverlayController: Selecting {
     }
 
     func selectArea(frozen: [FrozenDisplay]) async throws -> SelectionResult {
+        try await presentArea(frozen: frozen, snaps: false)
+    }
+
+    /// Drawing an area doesn't finish: it shows the object Smart Snap picks inside it, which − and + change and a click,
+    /// Return or Space captures. Drawing again picks inside the new area.
+    func selectObject(frozen: [FrozenDisplay], sensitivity: Int, onSensitivity: @escaping @MainActor (Int) -> Void) async throws -> SelectionResult {
+        snapping = SnapSession(snapper: SmartSnapper(frozen: frozen), sensitivity: ObjectSnap.clamp(sensitivity), onSensitivity: onSensitivity)
+        defer { snapping = nil }
+        return try await presentArea(frozen: frozen, snaps: true)
+    }
+
+    private func presentArea(frozen: [FrozenDisplay], snaps: Bool) async throws -> SelectionResult {
         let displays = DisplayInfo.onScreens()
         let showsLoupe = showsMagnifier()
         var views: [AreaSelectionView] = []
@@ -36,7 +49,12 @@ final class SelectionOverlayController: Selecting {
             )
             view.onSelectionChange = { [weak self] rect in self?.updateAreaSelection(rect) }
             view.onPointerMove = { [weak self] point in self?.updateLoupes(at: point) }
-            view.onFinish = { [weak self] result in self?.finish(result) }
+            if snaps {
+                view.onFinish = { [weak self] result in self?.drew(result) }
+                view.onSnapCommand = { [weak self] command in self?.handle(command) }
+            } else {
+                view.onFinish = { [weak self] result in self?.finish(result) }
+            }
             views.append(view)
             return view
         } afterShowing: {
@@ -132,7 +150,49 @@ final class SelectionOverlayController: Selecting {
     private func updateAreaSelection(_ rect: CGRect?) {
         for view in areaViews {
             view.selection = rect
+            view.snap = nil
         }
+    }
+
+    /// A click captures the last pick, even when it jittered into a drag too small to be an area; a click before any area
+    /// is drawn cancels, as it does for an area.
+    private func drew(_ result: SelectionResult) {
+        guard let snapping else { return finish(result) }
+        switch result {
+        case .area(let rect):
+            snapping.drawn = rect
+            showPick()
+        case .cancelled where snapping.drawn != nil:
+            capturePick()
+        case .cancelled, .window:
+            finish(result)
+        }
+    }
+
+    private func handle(_ command: SnapCommand) {
+        guard let snapping else { return }
+        switch command {
+        case .capture:
+            capturePick()
+        case .moreSensitive, .lessSensitive:
+            let next = ObjectSnap.clamp(snapping.sensitivity + (command == .moreSensitive ? 1 : -1))
+            guard next != snapping.sensitivity else { return }
+            snapping.sensitivity = next
+            snapping.onSensitivity(next)
+            showPick()
+        }
+    }
+
+    private func showPick() {
+        guard let pick = snapping?.pick() else { return }
+        for view in areaViews {
+            view.snap = pick
+        }
+    }
+
+    private func capturePick() {
+        guard let pick = snapping?.pick() else { return }
+        finish(.area(pick.object))
     }
 
     private func windowsLoaded(_ result: Result<[CapturableWindow], any Error>) {
@@ -175,6 +235,24 @@ final class SelectionOverlayController: Selecting {
         }
         guard let target = windowTarget(at: point) else { return }
         finish(.window(target.id))
+    }
+}
+
+@MainActor
+private final class SnapSession {
+    let snapper: SmartSnapper
+    var sensitivity: Int
+    let onSensitivity: @MainActor (Int) -> Void
+    var drawn: CGRect?
+
+    init(snapper: SmartSnapper, sensitivity: Int, onSensitivity: @escaping @MainActor (Int) -> Void) {
+        self.snapper = snapper
+        self.sensitivity = sensitivity
+        self.onSensitivity = onSensitivity
+    }
+
+    func pick() -> SnapPick? {
+        drawn.map { SnapPick(object: snapper.object(in: $0, sensitivity: sensitivity), sensitivity: sensitivity) }
     }
 }
 
