@@ -83,7 +83,7 @@ private struct GeneralSettingsView: View {
                 Toggle("Copy to clipboard after capture", isOn: $settings.copyToClipboardAfterCapture)
                 Toggle(isOn: $settings.compressAfterCapture) {
                     Text("Compress after capture")
-                    Text("Shrinks screenshots and recordings before they're copied or uploaded, as hard as the compression level in Capture says.")
+                    Text("Shrinks PNG screenshots and recordings before they're copied or uploaded, as hard as the compression level in Capture says.")
                 }
             }
             Section("Clipboard") {

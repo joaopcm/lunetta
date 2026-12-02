@@ -532,7 +532,7 @@ private struct Harness {
         onShutter: @escaping @MainActor () -> Void = {},
         copyToClipboard: (@MainActor (URL) throws -> Void)? = nil,
         copiedBytes: @escaping @MainActor (Data) -> Void = { _ in },
-        writePNG: (@Sendable (CGImage, URL) async throws -> Data)? = nil,
+        writeImage: (@Sendable (CGImage, URL) async throws -> Data)? = nil,
         compressOn: Bool = false,
         compress: @escaping @Sendable (URL, CompressionLevel) async throws -> CompressionResult? = { _, _ in nil },
         onSaved: @escaping @MainActor (URL) -> Void = { _ in },
@@ -590,7 +590,7 @@ private struct Harness {
                 try copyToClipboard?(url)
                 copiedBytes(data)
             },
-            writePNG: writePNG ?? CaptureCoordinator.writePNG,
+            writeImage: writeImage ?? CaptureCoordinator.writeImage,
             compress: compress,
             playShutterSound: onShutter,
             onSaved: { url, _, compression in
@@ -628,6 +628,33 @@ private struct Harness {
     #expect(files.count == 1)
     let name = try #require(files.first)
     #expect(name.hasPrefix("Lunetta ") && name.contains(" at ") && name.hasSuffix(".png"))
+    #expect(harness.alerts.presented.isEmpty)
+}
+
+@MainActor @Test(arguments: [CaptureFileFormat.jpeg, .webp])
+func screenshotIsSavedInTheFileFormatPickedAndSkipsCompression(format: CaptureFileFormat) async throws {
+    var copied: [Data] = []
+    var handed: [PendingCompression?] = []
+    let harness = try Harness(
+        selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)),
+        clipboardOn: true,
+        copiedBytes: { copied.append($0) },
+        compressOn: true,
+        compress: { _, _ in
+            Issue.record("a lossy screenshot was handed to compression")
+            return nil
+        },
+        onCompression: { handed.append($0) }
+    )
+    harness.settings.captureFileFormat = format
+    await harness.coordinator.run(.area)
+    let name = try #require(try harness.savedFiles().first)
+    #expect(name.hasSuffix("." + format.fileExtension))
+    let saved = try Data(contentsOf: harness.folder.appending(path: name))
+    let source = try #require(CGImageSourceCreateWithData(saved as CFData, nil))
+    #expect(CGImageSourceGetType(source) as String? == format.type.identifier)
+    #expect(copied == [saved])
+    #expect(handed.count == 1 && handed[0] == nil)
     #expect(harness.alerts.presented.isEmpty)
 }
 
@@ -1028,8 +1055,8 @@ private struct PasteboardLocked: LocalizedError {
 @MainActor @Test(.timeLimit(.minutes(1))) func captureRequestedWhileTheLastOneIsDeliveringStillRuns() async throws {
     let written = Gate()
     let release = Gate()
-    let harness = try Harness(selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)), writePNG: { image, url in
-        let data = try CaptureCoordinator.writePNG(image, to: url)
+    let harness = try Harness(selection: .area(CGRect(x: 10, y: 10, width: 5, height: 5)), writeImage: { image, url in
+        let data = try CaptureCoordinator.writeImage(image, to: url)
         await written.open()
         await release.wait()
         return data

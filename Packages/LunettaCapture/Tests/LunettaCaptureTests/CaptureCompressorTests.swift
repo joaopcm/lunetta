@@ -11,7 +11,7 @@ private func temporaryFile(_ ext: String) -> URL {
 }
 
 /// Writes straight RGBA pixels, as `pixel(x, y)` gives them, to a PNG through ImageIO like a real capture.
-private func writeScreenshot(width: Int, height: Int, pixel: (Int, Int) -> [UInt8]) throws -> URL {
+private func writeScreenshot(width: Int, height: Int, ext: String = "png", pixel: (Int, Int) -> [UInt8]) throws -> URL {
     let bytes = (0..<height).flatMap { y in (0..<width).flatMap { x in pixel(x, y) } }
     let image = try #require(CGImage(
         width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
@@ -19,8 +19,8 @@ private func writeScreenshot(width: Int, height: Int, pixel: (Int, Int) -> [UInt
         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
         provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent
     ))
-    let url = temporaryFile("png")
-    try PNGWriter.write(image, to: url)
+    let url = temporaryFile(ext)
+    try ImageWriter.write(image, to: url)
     return url
 }
 
@@ -35,15 +35,25 @@ private func fileSize(_ url: URL) throws -> Int {
 }
 
 /// 200 colors and a fully transparent one, scattered in 2 × 2 blocks so the RGBA original can't compress them away.
-private func writeFewColorScreenshot(width: Int, height: Int) throws -> URL {
+private func writeFewColorScreenshot(width: Int, height: Int, ext: String = "png") throws -> URL {
     var palette: [[UInt8]] = (0..<200).map { (entry: Int) -> [UInt8] in [UInt8(entry), UInt8(255 - entry), UInt8(entry * 7 % 256), 255] }
     palette.append([0, 0, 0, 0])
-    return try writeScreenshot(width: width, height: height) { x, y in
+    return try writeScreenshot(width: width, height: height, ext: ext) { x, y in
         let column: Int = (x / 2) &* 73_856_093
         let row: Int = (y / 2) &* 19_349_663
         let hash = UInt32(truncatingIfNeeded: column ^ row)
         return palette[Int(hash % UInt32(palette.count))]
     }
+}
+
+@Test(arguments: ["jpg", "webp"], CompressionLevel.allCases)
+func aJPEGOrWebPScreenshotStaysAsSaved(ext: String, level: CompressionLevel) async throws {
+    let url = try writeFewColorScreenshot(width: 640, height: 400, ext: ext)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let saved = try Data(contentsOf: url)
+
+    #expect(try await CaptureCompressor.compress(url, level: level) == nil)
+    #expect(try Data(contentsOf: url) == saved)
 }
 
 @Test(arguments: [CompressionLevel.low, .medium])

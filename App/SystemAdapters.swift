@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import LunettaCapture
 import LunettaCore
+import UniformTypeIdentifiers
 import os
 
 extension ScreenCapturer: Capturing {
@@ -124,14 +125,15 @@ extension NSPasteboard {
         Self.changeCountsAfterLunettaWrote[name] == changeCount
     }
 
-    func copyPNGFile(at url: URL) throws {
-        try copyPNGData(Data(contentsOf: url), fileURL: url)
+    func copyImageFile(at url: URL) throws {
+        try copyImageData(Data(contentsOf: url), fileURL: url)
     }
 
-    func copyPNGData(_ data: Data, fileURL url: URL) throws {
+    func copyImageData(_ data: Data, fileURL url: URL) throws {
+        let type = UTType(filenameExtension: url.pathExtension) ?? .png
         let item = NSPasteboardItem()
         item.setString(url.absoluteString, forType: .fileURL)
-        item.setData(data, forType: .png)
+        item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
         try replaceContents { $0.writeObjects([item]) }
     }
 

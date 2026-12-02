@@ -31,7 +31,7 @@ enum CaptureEditor {
             initialColor: AnnotationColor(hex: settings.annotationColor) ?? .red,
             onColorChange: { color in settings.annotationColor = color.hexString },
             save: { image in
-                try PNGWriter.write(image, to: url)
+                try ImageWriter.write(image, to: url)
                 onSaved(image)
             },
             onClose: onClose

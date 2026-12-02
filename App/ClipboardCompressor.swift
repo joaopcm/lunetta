@@ -56,11 +56,11 @@ struct StagedCopy: Sendable, Equatable {
         switch media {
         case .png(let data):
             let url = folder.appending(path: "\(baseName).png")
-            try PNGWriter.write(data, to: url)
+            try ImageWriter.write(data, to: url)
             return StagedCopy(url: url, originalBytes: data.count)
         case .tiff(let data):
             let url = folder.appending(path: "\(baseName).png")
-            try PNGWriter.write(try image(in: CGImageSourceCreateWithData(data as CFData, nil), path: url.path), to: url)
+            try ImageWriter.write(try image(in: CGImageSourceCreateWithData(data as CFData, nil), path: url.path), to: url)
             return StagedCopy(url: url, originalBytes: data.count)
         case .file(let file):
             let originalBytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -68,7 +68,7 @@ struct StagedCopy: Sendable, Equatable {
             // TIFF and BMP become PNG, the format compression writes; PNGs and recordings keep theirs.
             guard type?.conforms(to: .png) == true || type?.conforms(to: .movie) == true else {
                 let url = folder.appending(path: file.deletingPathExtension().lastPathComponent + ".png")
-                try PNGWriter.write(try image(in: CGImageSourceCreateWithURL(file as CFURL, nil), path: file.path), to: url)
+                try ImageWriter.write(try image(in: CGImageSourceCreateWithURL(file as CFURL, nil), path: file.path), to: url)
                 return StagedCopy(url: url, originalBytes: originalBytes)
             }
             let url = folder.appending(path: file.lastPathComponent)
@@ -257,7 +257,7 @@ final class ClipboardCompressor {
                 if UTType(filenameExtension: staged.url.pathExtension)?.conforms(to: .movie) == true {
                     try pasteboard.copyFileReference(staged.url)
                 } else {
-                    try pasteboard.copyPNGFile(at: staged.url)
+                    try pasteboard.copyImageFile(at: staged.url)
                 }
             } catch {
                 onProblem("Lunetta compressed what you copied, but the clipboard refused it: \(error.localizedDescription)")

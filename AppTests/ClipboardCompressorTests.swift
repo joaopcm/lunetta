@@ -142,7 +142,7 @@ private let writeThreeBytes: @Sendable (URL, CompressionLevel) async throws -> C
     let compressor = makeCompressor(on: pasteboard, seen: seen)
     let png = try writePNG()
 
-    try pasteboard.copyPNGFile(at: png)
+    try pasteboard.copyImageFile(at: png)
     #expect(pasteboard.holdsLunettaCopy)
     #expect(compressor.checkForCopy() == nil)
 

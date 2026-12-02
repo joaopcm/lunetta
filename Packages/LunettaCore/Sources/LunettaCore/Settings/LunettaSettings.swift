@@ -28,6 +28,36 @@ public enum CompressionLevel: String, CaseIterable, Sendable {
     case high
 }
 
+/// What a screenshot is saved as. PNG keeps every pixel; JPEG and WebP trade some for a smaller file.
+public enum CaptureFileFormat: String, CaseIterable, Sendable {
+    case png, jpeg, webp
+
+    public var name: String {
+        switch self {
+        case .png: "PNG"
+        case .jpeg: "JPEG"
+        case .webp: "WebP"
+        }
+    }
+
+    public var fileExtension: String {
+        switch self {
+        case .png: "png"
+        case .jpeg: "jpg"
+        case .webp: "webp"
+        }
+    }
+
+    public init?(fileExtension: String) {
+        switch fileExtension.lowercased() {
+        case "png": self = .png
+        case "jpg", "jpeg": self = .jpeg
+        case "webp": self = .webp
+        default: return nil
+        }
+    }
+}
+
 public enum RecordingFrameRate: Int, CaseIterable, Codable, Sendable {
     case thirty = 30, sixty = 60
 
@@ -78,6 +108,7 @@ public final class LunettaSettings {
         static let compressAfterCapture = "compressAfterCapture"
         static let compressCopiedMedia = "compressCopiedMedia"
         static let compressionLevel = "compressionLevel"
+        static let captureFileFormat = "captureFileFormat"
         static let pickerPromptExplained = "pickerPromptExplained"
         static let annotationColor = "annotationColor"
     }
@@ -453,6 +484,14 @@ public final class LunettaSettings {
             return store.string(forKey: Key.compressionLevel).flatMap(CompressionLevel.init(rawValue:)) ?? .medium
         }
         set { withMutation(keyPath: \.compressionLevel) { store.set(newValue.rawValue, forKey: Key.compressionLevel) } }
+    }
+
+    public var captureFileFormat: CaptureFileFormat {
+        get {
+            access(keyPath: \.captureFileFormat)
+            return store.string(forKey: Key.captureFileFormat).flatMap(CaptureFileFormat.init(rawValue:)) ?? .png
+        }
+        set { withMutation(keyPath: \.captureFileFormat) { store.set(newValue.rawValue, forKey: Key.captureFileFormat) } }
     }
 
     public var pickerPromptExplained: Bool {

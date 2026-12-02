@@ -58,6 +58,19 @@ private func client(_ transport: FakeTransport, publicBaseURL: String = "") thro
     #expect(request.headers["Authorization"]?.contains("SignedHeaders=content-disposition;content-type;host;") == true)
 }
 
+@Test(arguments: [("jpg", "image/jpeg"), ("webp", "image/webp")])
+func uploadSendsJPEGAndWebPScreenshotsWithTheirImageTypeSoTheLinkShowsInline(ext: String, contentType: String) async throws {
+    let transport = FakeTransport([ok()])
+    let file = FileManager.default.temporaryDirectory.appending(path: "lunetta-upload-\(UUID().uuidString).\(ext)")
+    try Data("image bytes".utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+
+    let uploaded = try await client(transport).upload(file, id: "Ab3")
+
+    #expect(uploaded.key == "lunetta/Ab3.\(ext)")
+    #expect(transport.requests.first?.headers["Content-Type"] == contentType)
+}
+
 @Test func uploadSendsARecordingAsVideoMP4SoTheLinkPlaysInline() async throws {
     let transport = FakeTransport([ok()])
     let file = FileManager.default.temporaryDirectory.appending(path: "lunetta-upload-\(UUID().uuidString).mp4")

@@ -8,6 +8,16 @@ struct CaptureSettingsView: View {
 
     var body: some View {
         Form {
+            Section("Output") {
+                Picker(selection: $settings.captureFileFormat) {
+                    ForEach(CaptureFileFormat.allCases, id: \.self) { format in
+                        Text(format.name).tag(format)
+                    }
+                } label: {
+                    Text("File format")
+                    Text(Self.summary(of: settings.captureFileFormat))
+                }
+            }
             Section("Selecting") {
                 Toggle(isOn: $settings.freezeScreenWhileSelecting) {
                     Text("Freeze screen while selecting")
@@ -59,6 +69,14 @@ struct CaptureSettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: SettingsLayout.width)
+    }
+
+    static func summary(of format: CaptureFileFormat) -> String {
+        switch format {
+        case .png: "Keeps every pixel as captured. Compress after capture only shrinks PNGs."
+        case .jpeg: "Smaller files, but text and sharp edges soften a little. Transparent areas, like the margin around a window capture, turn white."
+        case .webp: "Keeps every pixel and transparency like PNG, usually in a smaller file. Some older apps can't open it."
+        }
     }
 
     static func summary(of level: CompressionLevel) -> String {

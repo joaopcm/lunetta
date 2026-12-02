@@ -531,7 +531,7 @@ final class ThumbnailPresenter {
                 if ThumbnailItem.isVideo(item.url) {
                     try pasteboard.copyFileReference(item.url)
                 } else {
-                    try pasteboard.copyPNGFile(at: item.url)
+                    try pasteboard.copyImageFile(at: item.url)
                 }
                 remove(item)
             } catch {
