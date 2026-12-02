@@ -1155,6 +1155,14 @@ private final class Calls {
         editor.transport.cameraButton.performClick(nil)
 
         #expect(editor.isCameraSelected && !editor.cameraInspector.isHidden)
+        #expect(editor.transport.cameraButton.state == .on)
+        #expect(editor.transport.cursorButton.state == .off)
+
+        editor.transport.cameraButton.performClick(nil)
+
+        #expect(!editor.isCameraSelected && editor.cameraInspector.isHidden)
+        #expect(editor.transport.cameraButton.state == .off)
+        #expect(editor.previewTrailing.constant == 0)
     }
 
     @Test func aRecordingWithoutCameraDisablesTheButton() async throws {
@@ -1310,14 +1318,17 @@ private final class Calls {
         #expect(editor.transport.cursorButton.isEnabled)
 
         editor.selectCamera()
+        #expect(editor.transport.cameraButton.state == .on)
         editor.transport.cursorButton.performClick(nil)
         #expect(!editor.cursorInspector.isHidden)
         #expect(editor.cameraInspector.isHidden && !editor.isCameraSelected)
         #expect(editor.previewTrailing.constant == -(ZoomInspector.width + 32))
+        #expect(editor.transport.cursorButton.state == .on && editor.transport.cameraButton.state == .off)
 
         editor.zoomLane.onSelect([block.id])
         #expect(editor.cursorInspector.isHidden)
         #expect(!editor.inspector.isHidden)
+        #expect(editor.transport.cursorButton.state == .off && editor.transport.cameraButton.state == .off)
 
         editor.transport.cursorButton.performClick(nil)
         #expect(!editor.cursorInspector.isHidden && editor.inspector.isHidden)
@@ -1325,6 +1336,7 @@ private final class Calls {
         editor.transport.cursorButton.performClick(nil)
         #expect(editor.cursorInspector.isHidden)
         #expect(editor.previewTrailing.constant == 0)
+        #expect(editor.transport.cursorButton.state == .off)
     }
 
     @Test func eachControlChangesTheCursorStyle() async throws {
@@ -1336,7 +1348,7 @@ private final class Calls {
         editor.transport.cursorButton.performClick(nil)
         let inspector = editor.cursorInspector
         #expect(editor.document.state.cursor == .recorded(clicks: true))
-        #expect(inspector.effectControl.selectedSegment == 1)
+        #expect(inspector.effectPopUp.indexOfSelectedItem == 1)
 
         inspector.onShow(false)
         inspector.onSize(1.5)
@@ -1347,11 +1359,11 @@ private final class Calls {
         let expected = CursorStyle(visible: false, size: 1.5, smoothing: 0.6, hidesWhenIdle: true, clickEffect: .shrink)
         #expect(editor.document.state.cursor == expected)
         #expect(editor.renderer.cursor == expected)
-        #expect(inspector.showCheckbox.state == .off)
+        #expect(inspector.showSwitch.state == .off)
         #expect(inspector.sizeSlider.doubleValue == 1.5)
         #expect(inspector.smoothnessSlider.doubleValue == 0.6)
-        #expect(inspector.idleCheckbox.state == .on)
-        #expect(inspector.effectControl.selectedSegment == 2)
+        #expect(inspector.idleSwitch.state == .on)
+        #expect(inspector.effectPopUp.indexOfSelectedItem == 2)
         editor.undo()
         #expect(editor.renderer.cursor.clickEffect == .pulse)
     }

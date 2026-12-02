@@ -48,6 +48,9 @@ final class TransportBar: NSView {
             button.target = self
             button.action = action
         }
+        for button in [cameraButton, cursorButton] {
+            button.setButtonType(.pushOnPushOff)
+        }
         update(isPlaying: false, elapsed: 0, total: 0)
         update(canUndo: false, canRedo: false)
 
@@ -90,6 +93,11 @@ final class TransportBar: NSView {
     func update(hasCamera: Bool) {
         cameraButton.isEnabled = hasCamera
         cameraButton.toolTip = hasCamera ? "Camera" : "This recording has no camera"
+    }
+
+    func update(showingCamera: Bool, showingCursor: Bool) {
+        cameraButton.state = showingCamera ? .on : .off
+        cursorButton.state = showingCursor ? .on : .off
     }
 
     func update(hasCursor: Bool) {

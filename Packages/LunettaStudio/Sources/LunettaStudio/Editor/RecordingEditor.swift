@@ -15,9 +15,9 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private static let titlebarHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
     private static let chromeHeight = Glass.chromeMargin + TimelinePanel.height(laneCount: 2) + Glass.dockSpacing
         + Glass.toolbarHeight + Glass.chromeMargin
-    // Dock 431 pt with the camera and cursor group (measured on macOS 27.2) plus 2×16 margins fits 480 wide; 400 tall fits the
-    // 140 pt camera and 134 pt cursor inspectors (measured, checked by theMinimumWindowFitsEitherInspector and
-    // theMinimumWindowFitsTheCursorInspector) above 180 pt of chrome.
+    // Dock 431 pt with the camera and cursor group (measured on macOS 27.2) plus 2×16 margins fits 480 wide; 400 tall fits
+    // every inspector above 180 pt of chrome (checked by theMinimumWindowFitsEitherInspector and
+    // theMinimumWindowFitsTheCursorInspector).
     static let minimumContentSize = CGSize(width: 480, height: 400)
     private static let drawerReveal: TimeInterval = 0.2
     private static let drawerEase = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
@@ -46,6 +46,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     private(set) var selectedZooms: Set<UUID> = []
     private(set) var isCameraSelected = false
     private(set) var isCursorInspectorOpen = false
+    private(set) var shownInspector: InspectorKind?
     private let cameraOutput: PixelSize
     private let pixelsPerPoint: Double
     private let player: AVPlayer
@@ -176,7 +177,7 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         inspector.onGestureBegan = { [weak self] in self?.document.beginGesture() }
         inspector.onGestureEnded = { [weak self] in self?.document.endGesture() }
         zoomLane.onAdd = { [weak self] in self?.addZoom(at: $0) }
-        transport.onCamera = { [weak self] in self?.selectCamera() }
+        transport.onCamera = { [weak self] in self?.toggleCameraInspector() }
         transport.update(hasCamera: renderer.hasCamera)
         cameraInspector.isHidden = true
         cameraInspector.onShow = { [weak self] show in self?.document.apply { $0.showCamera = show } }
@@ -462,6 +463,8 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
     }
 
     func showInspector(_ kind: InspectorKind?) {
+        shownInspector = kind
+        transport.update(showingCamera: kind == .camera, showingCursor: kind == .cursor)
         inspector.isHidden = kind == .camera || kind == .cursor
         cameraInspector.isHidden = kind != .camera
         cursorInspector.isHidden = kind != .cursor
@@ -537,6 +540,11 @@ public final class RecordingEditor: NSObject, NSWindowDelegate {
         isCursorInspectorOpen = false
         if openInspector || previewTrailing.constant != 0 { showInspector(.camera) }
         window.makeFirstResponder(interaction)
+    }
+
+    private func toggleCameraInspector() {
+        guard shownInspector != .camera else { return deselectCamera() }
+        selectCamera()
     }
 
     private func deselectCamera() {

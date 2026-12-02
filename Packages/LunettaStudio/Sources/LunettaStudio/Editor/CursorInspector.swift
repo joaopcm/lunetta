@@ -3,9 +3,6 @@ import LunettaCore
 import LunettaUI
 
 final class CursorInspector: NSView {
-    private static let padding: CGFloat = 12
-    private static let cornerRadius: CGFloat = 16
-    private static let labelWidth: CGFloat = 76
     private static let effects: [(label: String, effect: CursorClickEffect)] = [("None", .none), ("Pulse", .pulse), ("Shrink", .shrink)]
 
     var onShow: (Bool) -> Void = { _ in }
@@ -16,21 +13,17 @@ final class CursorInspector: NSView {
     var onGestureBegan: () -> Void = {}
     var onGestureEnded: () -> Void = {}
 
-    let showCheckbox = NSButton(checkboxWithTitle: "Show", target: nil, action: nil)
+    let showSwitch = InspectorForm.toggle("Show cursor")
     let sizeSlider = TrackingSlider()
     let smoothnessSlider = TrackingSlider()
-    let idleCheckbox = NSButton(checkboxWithTitle: "Hide when still", target: nil, action: nil)
-    let effectControl = NSSegmentedControl()
+    let effectPopUp = NSPopUpButton()
+    let idleSwitch = InspectorForm.toggle("Hide when still")
 
     init() {
         super.init(frame: .zero)
-        effectControl.segmentCount = Self.effects.count
-        effectControl.trackingMode = .selectOne
-        effectControl.controlSize = .small
-        for (index, effect) in Self.effects.enumerated() {
-            effectControl.setLabel(effect.label, forSegment: index)
-        }
-        effectControl.setAccessibilityLabel("Click effect")
+        effectPopUp.addItems(withTitles: Self.effects.map(\.label))
+        effectPopUp.controlSize = .small
+        effectPopUp.setAccessibilityLabel("Click effect")
         sizeSlider.minValue = 1
         sizeSlider.maxValue = CursorStyle.sizeLimit
         smoothnessSlider.minValue = 0
@@ -42,40 +35,21 @@ final class CursorInspector: NSView {
             slider.onTrackingBegan = { [weak self] in self?.onGestureBegan() }
             slider.onTrackingEnded = { [weak self] in self?.onGestureEnded() }
         }
-        for control in [showCheckbox, idleCheckbox] {
-            control.controlSize = .small
-        }
         for (control, action) in [
-            (showCheckbox, #selector(showChanged)), (sizeSlider, #selector(sizeChanged)), (smoothnessSlider, #selector(smoothingChanged)),
-            (idleCheckbox, #selector(idleChanged)), (effectControl, #selector(effectChanged)),
+            (showSwitch, #selector(showChanged)), (sizeSlider, #selector(sizeChanged)), (smoothnessSlider, #selector(smoothingChanged)),
+            (effectPopUp, #selector(effectChanged)), (idleSwitch, #selector(idleChanged)),
         ] as [(NSControl, Selector)] {
             control.target = self
             control.action = action
         }
 
-        let title = NSTextField(labelWithString: "Cursor")
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let titleRow = NSStackView(views: [title, NSView(), showCheckbox])
-        let sizeRow = Self.row("Size", sizeSlider)
-        let smoothnessRow = Self.row("Smoothness", smoothnessSlider)
-        let stack = NSStackView(views: [titleRow, sizeRow, smoothnessRow, idleCheckbox, effectControl])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: Self.padding, left: Self.padding, bottom: Self.padding, right: Self.padding)
-        for row in [titleRow, sizeRow, smoothnessRow, effectControl] as [NSView] {
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.padding).isActive = true
-        }
-        let surface = Glass.surface(holding: stack, cornerRadius: Self.cornerRadius, blending: .withinWindow)
-        surface.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(surface)
-        NSLayoutConstraint.activate([
-            surface.leadingAnchor.constraint(equalTo: leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: trailingAnchor),
-            surface.topAnchor.constraint(equalTo: topAnchor),
-            surface.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: ZoomInspector.width),
-        ])
+        InspectorForm.install([
+            InspectorForm.header("Cursor", trailing: showSwitch),
+            InspectorForm.row("Size", sizeSlider),
+            InspectorForm.row("Smoothness", smoothnessSlider),
+            InspectorForm.row("Click effect", effectPopUp),
+            InspectorForm.toggleRow("Hide when still", idleSwitch),
+        ], in: self, width: ZoomInspector.width)
     }
 
     @available(*, unavailable)
@@ -84,23 +58,15 @@ final class CursorInspector: NSView {
     }
 
     func show(_ style: CursorStyle) {
-        showCheckbox.state = style.visible ? .on : .off
+        showSwitch.state = style.visible ? .on : .off
         if !sizeSlider.isTracking { sizeSlider.doubleValue = style.size }
         if !smoothnessSlider.isTracking { smoothnessSlider.doubleValue = style.smoothing }
-        idleCheckbox.state = style.hidesWhenIdle ? .on : .off
-        effectControl.selectedSegment = Self.effects.firstIndex { $0.effect == style.clickEffect } ?? 0
-    }
-
-    private static func row(_ name: String, _ slider: NSSlider) -> NSStackView {
-        let label = NSTextField(labelWithString: name)
-        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        label.textColor = .secondaryLabelColor
-        label.widthAnchor.constraint(equalToConstant: labelWidth).isActive = true
-        return NSStackView(views: [label, slider])
+        effectPopUp.selectItem(at: Self.effects.firstIndex { $0.effect == style.clickEffect } ?? 0)
+        idleSwitch.state = style.hidesWhenIdle ? .on : .off
     }
 
     @objc private func showChanged() {
-        onShow(showCheckbox.state == .on)
+        onShow(showSwitch.state == .on)
     }
 
     @objc private func sizeChanged() {
@@ -111,11 +77,11 @@ final class CursorInspector: NSView {
         onSmoothing(smoothnessSlider.doubleValue)
     }
 
-    @objc private func idleChanged() {
-        onHidesWhenIdle(idleCheckbox.state == .on)
+    @objc private func effectChanged() {
+        onClickEffect(Self.effects[max(effectPopUp.indexOfSelectedItem, 0)].effect)
     }
 
-    @objc private func effectChanged() {
-        onClickEffect(Self.effects[max(effectControl.selectedSegment, 0)].effect)
+    @objc private func idleChanged() {
+        onHidesWhenIdle(idleSwitch.state == .on)
     }
 }

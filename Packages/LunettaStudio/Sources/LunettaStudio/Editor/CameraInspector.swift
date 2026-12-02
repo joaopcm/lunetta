@@ -3,8 +3,6 @@ import LunettaCore
 import LunettaUI
 
 final class CameraInspector: NSView {
-    private static let padding: CGFloat = 12
-    private static let cornerRadius: CGFloat = 16
     private static let shapes: [(symbol: String, label: String, shape: CameraShape)] = [
         ("circle", "Circle", .circle),
         ("square", "Rounded Square", .roundedSquare),
@@ -20,17 +18,18 @@ final class CameraInspector: NSView {
     var onGestureBegan: () -> Void = {}
     var onGestureEnded: () -> Void = {}
 
-    let showCheckbox = NSButton(checkboxWithTitle: "Show", target: nil, action: nil)
+    let showSwitch = InspectorForm.toggle("Show camera")
     let shapeControl = NSSegmentedControl()
     let sizeSlider = TrackingSlider()
-    let borderCheckbox = NSButton(checkboxWithTitle: "Border", target: nil, action: nil)
-    let mirrorCheckbox = NSButton(checkboxWithTitle: "Mirror", target: nil, action: nil)
-    let useRecordedButton = NSButton(title: "Use Recorded Position", target: nil, action: nil)
+    let useRecordedButton = NSButton()
+    let borderSwitch = InspectorForm.toggle("Border")
+    let mirrorSwitch = InspectorForm.toggle("Mirror")
 
     init() {
         super.init(frame: .zero)
         shapeControl.segmentCount = Self.shapes.count
         shapeControl.trackingMode = .selectOne
+        shapeControl.segmentDistribution = .fillEqually
         shapeControl.controlSize = .small
         for (index, shape) in Self.shapes.enumerated() {
             shapeControl.setImage(NSImage(systemSymbolName: shape.symbol, accessibilityDescription: shape.label), forSegment: index)
@@ -41,41 +40,32 @@ final class CameraInspector: NSView {
         sizeSlider.setAccessibilityLabel("Camera size")
         sizeSlider.onTrackingBegan = { [weak self] in self?.onGestureBegan() }
         sizeSlider.onTrackingEnded = { [weak self] in self?.onGestureEnded() }
-        useRecordedButton.controlSize = .small
-        for control in [showCheckbox, borderCheckbox, mirrorCheckbox] {
-            control.controlSize = .small
-        }
+        useRecordedButton.isBordered = false
+        useRecordedButton.imagePosition = .imageOnly
+        useRecordedButton.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: "Use Recorded Position")?
+            .withSymbolConfiguration(.init(pointSize: NSFont.smallSystemFontSize, weight: .medium))
+        useRecordedButton.contentTintColor = .secondaryLabelColor
+        useRecordedButton.toolTip = "Use Recorded Position"
+        useRecordedButton.setAccessibilityLabel("Use Recorded Position")
+        useRecordedButton.setContentHuggingPriority(.required, for: .horizontal)
         for (control, action) in [
-            (showCheckbox, #selector(showChanged)), (shapeControl, #selector(shapeChanged)), (sizeSlider, #selector(sizeChanged)),
-            (borderCheckbox, #selector(borderChanged)), (mirrorCheckbox, #selector(mirrorChanged)), (useRecordedButton, #selector(useRecorded)),
+            (showSwitch, #selector(showChanged)), (shapeControl, #selector(shapeChanged)), (sizeSlider, #selector(sizeChanged)),
+            (useRecordedButton, #selector(useRecorded)), (borderSwitch, #selector(borderChanged)), (mirrorSwitch, #selector(mirrorChanged)),
         ] as [(NSControl, Selector)] {
             control.target = self
             control.action = action
         }
 
-        let title = NSTextField(labelWithString: "Camera")
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let titleRow = NSStackView(views: [title, NSView(), showCheckbox])
-        let toggles = NSStackView(views: [borderCheckbox, mirrorCheckbox])
-        toggles.spacing = 16
-        let stack = NSStackView(views: [titleRow, shapeControl, sizeSlider, toggles, useRecordedButton])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: Self.padding, left: Self.padding, bottom: Self.padding, right: Self.padding)
-        for row in [titleRow, shapeControl, sizeSlider] as [NSView] {
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Self.padding).isActive = true
-        }
-        let surface = Glass.surface(holding: stack, cornerRadius: Self.cornerRadius, blending: .withinWindow)
-        surface.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(surface)
-        NSLayoutConstraint.activate([
-            surface.leadingAnchor.constraint(equalTo: leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: trailingAnchor),
-            surface.topAnchor.constraint(equalTo: topAnchor),
-            surface.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: ZoomInspector.width),
-        ])
+        let sizeControls = NSStackView(views: [sizeSlider, useRecordedButton])
+        sizeControls.spacing = 4
+        sizeControls.setHuggingPriority(.defaultLow, for: .horizontal)
+        InspectorForm.install([
+            InspectorForm.header("Camera", trailing: showSwitch),
+            InspectorForm.row("Shape", shapeControl),
+            InspectorForm.row("Size", sizeControls),
+            InspectorForm.toggleRow("Border", borderSwitch),
+            InspectorForm.toggleRow("Mirror", mirrorSwitch),
+        ], in: self, width: ZoomInspector.width)
     }
 
     @available(*, unavailable)
@@ -84,19 +74,19 @@ final class CameraInspector: NSView {
     }
 
     func show(layout: CameraLayout, show: Bool, mirrored: Bool, height: Double, range: ClosedRange<Double>) {
-        showCheckbox.state = show ? .on : .off
+        showSwitch.state = show ? .on : .off
         shapeControl.selectedSegment = Self.shapes.firstIndex { $0.shape == layout.shape } ?? 0
         sizeSlider.minValue = range.lowerBound
         sizeSlider.maxValue = range.upperBound
         sizeSlider.isEnabled = range.lowerBound < range.upperBound
         if !sizeSlider.isTracking { sizeSlider.doubleValue = height }
-        borderCheckbox.state = layout.border ? .on : .off
-        mirrorCheckbox.state = mirrored ? .on : .off
         useRecordedButton.isEnabled = layout.placement != nil
+        borderSwitch.state = layout.border ? .on : .off
+        mirrorSwitch.state = mirrored ? .on : .off
     }
 
     @objc private func showChanged() {
-        onShow(showCheckbox.state == .on)
+        onShow(showSwitch.state == .on)
     }
 
     @objc private func shapeChanged() {
@@ -107,15 +97,15 @@ final class CameraInspector: NSView {
         onSize(sizeSlider.doubleValue)
     }
 
+    @objc private func useRecorded() {
+        onUseRecordedPosition()
+    }
+
     @objc private func borderChanged() {
-        onBorder(borderCheckbox.state == .on)
+        onBorder(borderSwitch.state == .on)
     }
 
     @objc private func mirrorChanged() {
-        onMirror(mirrorCheckbox.state == .on)
-    }
-
-    @objc private func useRecorded() {
-        onUseRecordedPosition()
+        onMirror(mirrorSwitch.state == .on)
     }
 }
