@@ -61,6 +61,7 @@ public final class LunettaSettings {
         static let recordingCameraID = "recordingCameraID"
         static let recordingCameraName = "recordingCameraName"
         static let cameraBubbleDiameter = "cameraBubbleDiameter"
+        static let smartSnapSensitivity = "smartSnapSensitivity"
         static let showPressedKeys = "showPressedKeys"
         static let showMouseClicks = "showMouseClicks"
         static let recordingCountdown = "recordingCountdown"
@@ -161,6 +162,16 @@ public final class LunettaSettings {
             return store.bool(forKey: Key.freezeScreenWhileSelecting) ?? false
         }
         set { withMutation(keyPath: \.freezeScreenWhileSelecting) { store.set(newValue, forKey: Key.freezeScreenWhileSelecting) } }
+    }
+
+    /// Where Smart Snap's − and + keys left off, so the next snap starts there.
+    public var smartSnapSensitivity: Int {
+        get {
+            access(keyPath: \.smartSnapSensitivity)
+            guard let saved = store.double(forKey: Key.smartSnapSensitivity), saved.isFinite else { return ObjectSnap.defaultSensitivity }
+            return ObjectSnap.clamp(Int(saved))
+        }
+        set { withMutation(keyPath: \.smartSnapSensitivity) { store.set(Double(ObjectSnap.clamp(newValue)), forKey: Key.smartSnapSensitivity) } }
     }
 
     /// Off by default: the crosshair alone stays out of the way, and no display grab runs to feed the loupe.

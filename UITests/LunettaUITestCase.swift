@@ -9,6 +9,7 @@ class LunettaUITestCase: XCTestCase {
         case window = "window ⌃⇧⌘2"
         case fullScreen = "full screen ⇧⌘1"
         case text = "text ⌥⇧⌘2"
+        case smartSnap = "smart snap ⌃⌥⇧⌘2"
         case recordArea = "record area ⌥⇧⌘5"
         case recordWindow = "record window ⌃⌥⇧⌘5"
 
@@ -18,6 +19,7 @@ class LunettaUITestCase: XCTestCase {
             case .window: ("captureWindow", kVK_ANSI_2, controlKey | cmdKey | shiftKey, [.maskControl, .maskCommand, .maskShift])
             case .fullScreen: ("captureFullScreen", kVK_ANSI_1, cmdKey | shiftKey, [.maskCommand, .maskShift])
             case .text: ("captureText", kVK_ANSI_2, optionKey | cmdKey | shiftKey, [.maskAlternate, .maskCommand, .maskShift])
+            case .smartSnap: ("captureSmartSnap", kVK_ANSI_2, controlKey | optionKey | cmdKey | shiftKey, [.maskControl, .maskAlternate, .maskCommand, .maskShift])
             case .recordArea: ("recordArea", kVK_ANSI_5, optionKey | cmdKey | shiftKey, [.maskAlternate, .maskCommand, .maskShift])
             case .recordWindow: ("recordWindow", kVK_ANSI_5, controlKey | optionKey | cmdKey | shiftKey, [.maskControl, .maskAlternate, .maskCommand, .maskShift])
             }

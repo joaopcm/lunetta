@@ -156,6 +156,7 @@ final class AppState {
             (.captureScrolling, .scrolling),
             (.captureWindow, .window),
             (.captureFullScreen, .fullScreen),
+            (.captureSmartSnap, .smartSnap),
         ]
         for (name, mode) in shortcuts {
             KeyboardShortcuts.onKeyDown(for: name) { [weak self] in self?.capture(mode) }
@@ -308,6 +309,8 @@ private struct MenuContent: View {
             .globalKeyboardShortcut(.captureFullScreen)
         Button("Capture Text") { state.captureText() }
             .globalKeyboardShortcut(.captureText)
+        Button("Smart Snap") { state.capture(.smartSnap) }
+            .globalKeyboardShortcut(.captureSmartSnap)
         Divider()
         Button("Record Area") { state.record(.area) }
             .globalKeyboardShortcut(.recordArea)

@@ -127,6 +127,7 @@ private final class ChangeFlag: @unchecked Sendable {
     #expect(changeIsSeen(\.recordingInput, becomes: AudioInput(id: "usb-1", name: "Desk Mic")))
     #expect(changeIsSeen(\.recordCamera, becomes: true))
     #expect(changeIsSeen(\.cameraBubbleDiameter, becomes: 300))
+    #expect(changeIsSeen(\.smartSnapSensitivity, becomes: 6))
     #expect(changeIsSeen(\.recordingCamera, becomes: CameraInput(id: "usb-cam", name: "Desk Cam")))
     #expect(changeIsSeen(\.showPressedKeys, becomes: true))
     #expect(changeIsSeen(\.showMouseClicks, becomes: true))
@@ -280,6 +281,20 @@ private final class ChangeFlag: @unchecked Sendable {
     #expect(settings.cameraBubbleDiameter == 96)
     store.set(Double.nan, forKey: "cameraBubbleDiameter")
     #expect(settings.cameraBubbleDiameter == 240)
+}
+
+@MainActor @Test func smartSnapSensitivityDefaultsRoundTripsAndClamps() {
+    let store = MemoryStore()
+    let settings = LunettaSettings(store: store, defaultSaveFolder: desktop)
+    #expect(settings.smartSnapSensitivity == 4)
+    settings.smartSnapSensitivity = 6
+    #expect(LunettaSettings(store: store, defaultSaveFolder: desktop).smartSnapSensitivity == 6)
+    settings.smartSnapSensitivity = 50
+    #expect(settings.smartSnapSensitivity == 8)
+    settings.smartSnapSensitivity = -3
+    #expect(settings.smartSnapSensitivity == 1)
+    store.set(Double.nan, forKey: "smartSnapSensitivity")
+    #expect(settings.smartSnapSensitivity == 4)
 }
 
 @MainActor @Test func choosingTheSystemCameraForgetsTheSavedOne() {

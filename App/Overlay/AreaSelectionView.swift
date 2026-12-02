@@ -1,5 +1,26 @@
 import AppKit
+import Carbon.HIToolbox
 import LunettaCore
+
+/// Smart Snap's object inside the drawn selection, and the sensitivity that picked it.
+struct SnapPick: Equatable {
+    let object: CGRect
+    let sensitivity: Int
+}
+
+enum SnapCommand: Equatable {
+    case moreSensitive, lessSensitive, capture
+
+    /// `characters` ignores every modifier but Shift, so ⇧= arrives as "+".
+    init?(keyCode: Int, characters: String) {
+        switch (keyCode, characters) {
+        case (kVK_Return, _), (kVK_ANSI_KeypadEnter, _), (kVK_Space, _): self = .capture
+        case (_, "+"), (_, "="): self = .moreSensitive
+        case (_, "-"), (_, "_"): self = .lessSensitive
+        default: return nil
+        }
+    }
+}
 
 final class AreaSelectionView: OverlayView {
     private static let dimColor = NSColor.black.withAlphaComponent(0.3).cgColor
@@ -12,6 +33,14 @@ final class AreaSelectionView: OverlayView {
             updateSelectionLayers()
         }
     }
+    /// Smart Snap outlines its pick inside the selection, and the badge measures the pick and names the keys.
+    var snap: SnapPick? {
+        didSet {
+            guard snap != oldValue else { return }
+            updateSelectionLayers()
+        }
+    }
+    var onSnapCommand: ((SnapCommand) -> Void)?
     var onSelectionChange: ((CGRect?) -> Void)?
     var onFinish: ((SelectionResult) -> Void)?
     var onPointerMove: ((CGPoint) -> Void)?
@@ -24,9 +53,10 @@ final class AreaSelectionView: OverlayView {
     private let leftDim = CALayer()
     private let rightDim = CALayer()
     private let selectionBorder = CALayer()
+    private let snapBorder = CALayer()
     private let sizeBadge = CALayer()
     private let sizeLabel = CATextLayer()
-    private var lastPixelSize: (width: Int, height: Int)?
+    private var lastBadgeText: String?
     private var cachedLabelSize = CGSize.zero
     private var dragOrigin: CGPoint?
     private let loupe: LoupeLayer?
@@ -52,6 +82,12 @@ final class AreaSelectionView: OverlayView {
         selectionBorder.borderColor = NSColor.white.cgColor
         selectionBorder.isHidden = true
         layer?.addSublayer(selectionBorder)
+
+        snapBorder.borderWidth = 2
+        snapBorder.borderColor = NSColor.systemRed.cgColor
+        snapBorder.backgroundColor = NSColor.systemRed.withAlphaComponent(0.12).cgColor
+        snapBorder.isHidden = true
+        layer?.addSublayer(snapBorder)
 
         sizeBadge.backgroundColor = Self.badgeColor
         sizeBadge.cornerRadius = 4
@@ -122,6 +158,13 @@ final class AreaSelectionView: OverlayView {
         onPointerMove?(event.screenLocation)
     }
 
+    override func keyDown(with event: NSEvent) {
+        guard let onSnapCommand, let command = SnapCommand(keyCode: Int(event.keyCode), characters: event.charactersIgnoringModifiers ?? "") else {
+            return super.keyDown(with: event)
+        }
+        onSnapCommand(command)
+    }
+
     override func mouseDown(with event: NSEvent) {
         dragOrigin = event.screenLocation
     }
@@ -156,6 +199,7 @@ final class AreaSelectionView: OverlayView {
             leftDim.isHidden = true
             rightDim.isHidden = true
             selectionBorder.isHidden = true
+            snapBorder.isHidden = true
             sizeBadge.isHidden = true
             return
         }
@@ -183,6 +227,14 @@ final class AreaSelectionView: OverlayView {
             selectionBorder.isHidden = true
         }
 
+        let snapFrame = snap.map { local($0.object).insetBy(dx: -1, dy: -1) }
+        if let snapFrame, snapFrame.intersects(viewBounds) {
+            snapBorder.frame = snapFrame
+            snapBorder.isHidden = false
+        } else {
+            snapBorder.isHidden = true
+        }
+
         updateSizeBadge(for: selection, in: viewBounds)
     }
 
@@ -195,17 +247,19 @@ final class AreaSelectionView: OverlayView {
         }
     }
 
+    /// Measures Smart Snap's pick when there is one, since that's what gets captured, but sits under the whole selection.
     private func updateSizeBadge(for selection: CGRect, in viewBounds: CGRect) {
-        guard let display = DisplayGeometry.display(forSelection: selection, in: displays),
-              let sourceRect = DisplayGeometry.sourceRect(for: selection, on: display)
+        let captured = snap?.object ?? selection
+        guard let display = DisplayGeometry.display(forSelection: captured, in: displays),
+              let sourceRect = DisplayGeometry.sourceRect(for: captured, on: display)
         else {
             sizeBadge.isHidden = true
             return
         }
         let size = DisplayGeometry.pixelSize(of: sourceRect, scale: display.scale)
-        if lastPixelSize?.width != size.width || lastPixelSize?.height != size.height {
-            lastPixelSize = size
-            let text = "\(size.width) × \(size.height)"
+        let text = Self.badgeText(width: size.width, height: size.height, sensitivity: snap?.sensitivity)
+        if text != lastBadgeText {
+            lastBadgeText = text
             let measured = (text as NSString).size(withAttributes: [.font: Self.sizeFont])
             cachedLabelSize = CGSize(width: ceil(measured.width), height: ceil(measured.height))
             sizeLabel.string = text
@@ -224,5 +278,11 @@ final class AreaSelectionView: OverlayView {
         } else {
             sizeBadge.isHidden = true
         }
+    }
+
+    static func badgeText(width: Int, height: Int, sensitivity: Int?) -> String {
+        let size = "\(width) × \(height)"
+        guard let sensitivity else { return size }
+        return "\(size)  ·  Sensitivity \(sensitivity)/\(ObjectSnap.sensitivities.upperBound), − or + to change  ·  Click or Return to capture"
     }
 }
