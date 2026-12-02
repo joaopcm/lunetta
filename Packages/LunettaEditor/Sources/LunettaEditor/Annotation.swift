@@ -9,7 +9,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case highlighter
         case blur(sigma: CGFloat)
         case pixelate(block: CGFloat)
-        case spotlight
+        case spotlight(shade: CGFloat)
 
         public var usesColor: Bool {
             switch self {
@@ -24,6 +24,14 @@ public struct Annotation: Identifiable, Equatable, Sendable {
             case .blur(let sigma): sigma
             case .pixelate(let block): block
             case .arrow, .rectangle, .text, .highlighter, .spotlight: nil
+            }
+        }
+
+        /// How dark a spotlight makes everything outside it, from 0 (untouched) to 1 (black); nil for every other tool.
+        public var shade: CGFloat? {
+            switch self {
+            case .spotlight(let shade): shade
+            case .arrow, .rectangle, .text, .highlighter, .blur, .pixelate: nil
             }
         }
 
@@ -144,17 +152,19 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         return recolored
     }
 
-    /// What the dock slider sets, in image pixels: an arrow's line width or a blur's or pixelate's `obscuringSize`.
-    var sliderSize: CGFloat? {
-        kind == .arrow ? lineWidth : kind.obscuringSize
+    /// What the dock slider sets: an arrow's line width or a blur's or pixelate's `obscuringSize` in image pixels, or a
+    /// spotlight's `shade`.
+    var sliderValue: CGFloat? {
+        kind == .arrow ? lineWidth : kind.obscuringSize ?? kind.shade
     }
 
-    func withSliderSize(_ size: CGFloat) -> Annotation {
+    func withSliderValue(_ value: CGFloat) -> Annotation {
         var changed = self
-        if kind == .arrow {
-            changed.lineWidth = size
-        } else {
-            changed.kind = kind.obscuring(size: size)
+        switch kind {
+        case .arrow: changed.lineWidth = value
+        case .spotlight: changed.kind = .spotlight(shade: value)
+        case .blur, .pixelate: changed.kind = kind.obscuring(size: value)
+        case .rectangle, .text, .highlighter: break
         }
         return changed
     }

@@ -12,7 +12,8 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
             case .arrow: self = .arrow
             case .blur: self = .blur
             case .pixelate: self = .pixelate
-            case .rectangle, .text, .highlighter, .spotlight: return nil
+            case .spotlight: self = .spotlight
+            case .rectangle, .text, .highlighter: return nil
             }
         }
 
@@ -20,7 +21,8 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
             switch self {
             case .arrow: .arrowThickness
             case .blur, .pixelate: .obscuring
-            case .select, .rectangle, .text, .highlighter, .spotlight, .crop: nil
+            case .spotlight: .overlay
+            case .select, .rectangle, .text, .highlighter, .crop: nil
             }
         }
 
@@ -44,7 +46,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
         case moving(UUID, from: CGPoint, to: CGPoint)
         case resizing(UUID, Annotation.Handle, to: CGPoint)
         case cropping(from: CGPoint, to: CGPoint)
-        case restyling(Annotation)
+        case restyling([Annotation])
         case highlightingText(from: TextLayout.Position, to: TextLayout.Position, Annotation)
     }
 
@@ -310,7 +312,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
         case .cropping:
             return document.annotations
         case .restyling(let restyled):
-            return document.annotations.map { $0.id == restyled.id ? restyled : $0 }
+            return restyled
         }
     }
 
@@ -430,35 +432,38 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
 
     // MARK: Slider
 
-    /// What the dock slider adjusts: the selected arrow, blur or pixelate, else the next one the current tool draws.
+    /// What the dock slider adjusts: the sliding annotation, else the next one the current tool draws.
     var sliderTarget: (tool: Tool, level: Double)? {
-        if let selected = selectedSliding, let size = selected.annotation.sliderSize, let scale = selected.tool.sliderScale {
-            return (selected.tool, scale.level(of: size, pixelsPerPoint: pixelsPerPoint))
+        if let sliding, let value = sliding.annotation.sliderValue, let scale = sliding.tool.sliderScale {
+            return (sliding.tool, scale.level(of: value, pixelsPerPoint: pixelsPerPoint))
         }
         guard let level = sliderLevels[tool] else { return nil }
         return (tool, level)
     }
 
-    /// A selected arrow, blur or pixelate, unless the current tool draws another of the three.
-    private var selectedSliding: (annotation: Annotation, tool: Tool)? {
-        guard let selectedID, let annotation = document.annotation(selectedID),
-              let owner = Tool(sliding: annotation.kind),
-              sliderLevels[tool] == nil || tool == owner
-        else { return nil }
-        return (annotation, owner)
+    /// A selected arrow, blur, pixelate or spotlight, unless the current tool draws another of the four. With the
+    /// spotlight tool on, the capture's spotlights share one shade, so the slider sets that one instead of the next.
+    private var sliding: (annotation: Annotation, tool: Tool)? {
+        if let selectedID, let annotation = document.annotation(selectedID),
+           let owner = Tool(sliding: annotation.kind),
+           sliderLevels[tool] == nil || tool == owner {
+            return (annotation, owner)
+        }
+        guard tool == .spotlight, let spotlight = document.annotations.first(where: { $0.kind.shade != nil }) else { return nil }
+        return (spotlight, .spotlight)
     }
 
     /// While the slider is dragged, only the canvas shows the change; `committing` writes it as one undo step.
     func setSliderLevel(_ level: Double, committing: Bool) {
         guard let target = sliderTarget, let scale = target.tool.sliderScale else { return }
         sliderLevels[target.tool] = level
-        if let selected = selectedSliding?.annotation {
-            let size = scale.size(at: level, pixelsPerPoint: pixelsPerPoint)
+        if let annotation = sliding?.annotation {
+            let value = scale.value(at: level, pixelsPerPoint: pixelsPerPoint)
             if committing {
                 gesture = nil
-                document.setSliderSize(selected.id, size)
+                document.setSliderValue(annotation.id, value)
             } else {
-                gesture = .restyling(selected.withSliderSize(size))
+                gesture = .restyling(document.annotations(settingSliderValue: value, of: annotation.id))
             }
         }
         needsDisplay = true
@@ -470,15 +475,15 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
         case .arrow: .arrow
         case .rectangle: .rectangle
         case .highlighter: .highlighter
-        case .spotlight: .spotlight
-        case .blur: .blur(sigma: nextSliderSize(for: .blur))
-        case .pixelate: .pixelate(block: nextSliderSize(for: .pixelate))
+        case .spotlight: .spotlight(shade: document.annotations.lazy.compactMap(\.kind.shade).first ?? nextSliderValue(for: .spotlight))
+        case .blur: .blur(sigma: nextSliderValue(for: .blur))
+        case .pixelate: .pixelate(block: nextSliderValue(for: .pixelate))
         }
     }
 
-    private func nextSliderSize(for tool: Tool) -> CGFloat {
+    private func nextSliderValue(for tool: Tool) -> CGFloat {
         guard let scale = tool.sliderScale else { return lineWidth }
-        return scale.size(at: sliderLevels[tool] ?? scale.standard, pixelsPerPoint: pixelsPerPoint)
+        return scale.value(at: sliderLevels[tool] ?? scale.standard, pixelsPerPoint: pixelsPerPoint)
     }
 
     // MARK: Cursor
@@ -555,7 +560,7 @@ public final class EditorCanvas: NSView, NSTextFieldDelegate {
                     kind: $0,
                     start: point,
                     end: point,
-                    lineWidth: $0 == .arrow ? nextSliderSize(for: .arrow) : lineWidth,
+                    lineWidth: $0 == .arrow ? nextSliderValue(for: .arrow) : lineWidth,
                     color: color
                 ))
             }

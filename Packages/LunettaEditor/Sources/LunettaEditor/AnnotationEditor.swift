@@ -77,8 +77,9 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
     private(set) var dock: NSStackView!
     private var dockCenter: NSLayoutConstraint!
     let thicknessDrawer = SliderDrawer(tools: [.arrow], quantity: "thickness", side: .before)
+    let overlayDrawer = SliderDrawer(tools: [.spotlight], quantity: "overlay", side: .before)
     let intensityDrawer = SliderDrawer(tools: [.blur, .pixelate], quantity: "intensity", side: .after)
-    private var drawers: [SliderDrawer] { [thicknessDrawer, intensityDrawer] }
+    private var drawers: [SliderDrawer] { [thicknessDrawer, overlayDrawer, intensityDrawer] }
     let zoomSlider = NSSlider()
     let zoomButton = NSButton(title: "", target: nil, action: nil)
     private(set) var zoomControl: NSView!
@@ -181,6 +182,7 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
             if index > 0 { toolItems.append(Glass.divider()) }
             for item in group {
                 if item.tool == .arrow { toolItems.append(thicknessDrawer.host) }
+                if item.tool == .spotlight { toolItems.append(overlayDrawer.host) }
                 let button = iconButton(item.symbol, item.label, shortcut: item.tool.shortcut.uppercased(), #selector(chooseTool(_:)))
                 button.setButtonType(.pushOnPushOff)
                 button.tag = Self.tools.firstIndex { $0.tool == item.tool }!
@@ -216,6 +218,7 @@ public final class AnnotationEditor: NSObject, NSWindowDelegate {
         // The toolbar gaps both sides of anything that isn't a button; a drawer carries its own inset so it closes to nothing.
         let toolStack = intensityDrawer.host.superview as? NSStackView
         toolStack?.setCustomSpacing(0, after: thicknessDrawer.host)
+        toolStack?.setCustomSpacing(0, after: overlayDrawer.host)
         toolStack?.setCustomSpacing(0, after: toolButtons[.pixelate]!)
         let colors = Glass.toolbar([pickerControl], blending: .withinWindow)
         let history = Glass.toolbar([undoControl, redoControl], blending: .withinWindow)
